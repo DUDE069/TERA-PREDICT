@@ -1,0 +1,22 @@
+{
+  "name": "Guwahati Urban Corridor (Dispur to Airport)",
+  "description": "Flat river valley urban transit route across the Brahmaputra basin (50m - 55m)",
+  "origin_name": "Dispur, Guwahati",
+  "destination_name": "Lokpriya Gopinath Bordoloi Airport, Guwahati",
+  "total_distance_km": 28.0,
+  "total_ascent_m": 45.0,
+  "total_descent_m": 42.0,
+  "start_elevation_m": 52.0,
+  "end_elevation_m": 50.0,
+  "coordinates": [
+    [91.7890, 26.1430], [91.7750, 26.1480], [91.7600, 26.1550], [91.7420, 26.1620],
+    [91.7250, 26.1680], [91.7050, 26.1650], [91.6850, 26.1580], [91.6620, 26.1500],
+    [91.6420, 26.1420], [91.6220, 26.1300], [91.6050, 26.1180], [91.5900, 26.1090]
+  ],
+  "distances_km": [
+    0.0, 2.0, 4.5, 7.0, 9.5, 12.0, 15.0, 18.0, 21.0, 23.5, 26.0, 28.0
+  ],
+  "elevations_m": [
+    52.0, 53.0, 51.0, 52.0, 54.0, 52.0, 50.0, 51.0, 53.0, 52.0, 51.0, 50.0
+  ]
+}
