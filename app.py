@@ -9,6 +9,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+import time
 from typing import Any
 from flask import Flask, render_template, request, jsonify, Response
 from src.hardware_bridge import hardware_bridge
@@ -62,6 +63,7 @@ def provider_config():
         new_google_key = body.get("google_api_key")
         
         set_runtime_provider(new_provider, new_google_key)
+        print(f"[TERRA-PREDICT] [CONFIG-UPDATE] Provider switched to: {config.DATA_PROVIDER} (Google Key present: {bool(config.GOOGLE_MAPS_API_KEY)})", flush=True)
         return jsonify({
             "status": "success",
             "provider": config.DATA_PROVIDER,
@@ -69,6 +71,7 @@ def provider_config():
             "google_api_key": config.GOOGLE_MAPS_API_KEY,
         })
 
+    print(f"[TERRA-PREDICT] [CONFIG-READ] Current provider: {config.DATA_PROVIDER} (Google Key present: {bool(config.GOOGLE_MAPS_API_KEY)})", flush=True)
     return jsonify({
         "provider": config.DATA_PROVIDER,
         "has_google_key": bool(config.GOOGLE_MAPS_API_KEY),
@@ -88,9 +91,11 @@ def reverse_geocode_location():
     try:
         provider = get_data_provider()
         res = provider.reverse_geocode(lat, lon)
+        print(f"[TERRA-PREDICT] [REVERSE-GEOCODE] ({lat:.5f}, {lon:.5f}) -> '{res.get('display_name')}'", flush=True)
         return jsonify(res)
     except Exception as e:
         logger.error("Reverse geocode error for %f,%f: %s", lat, lon, e)
+        print(f"[TERRA-PREDICT] [REVERSE-GEOCODE-ERROR] ({lat:.5f}, {lon:.5f}): {e}", flush=True)
         return jsonify({
             "name": f"{lat:.4f}, {lon:.4f}",
             "display_name": f"Location ({lat:.4f}, {lon:.4f})",
@@ -153,9 +158,11 @@ def geocode_places():
     try:
         provider = get_data_provider()
         results = provider.geocode(query, limit=limit)
+        print(f"[TERRA-PREDICT] [GEOCODE] Query='{query}' -> Found {len(results)} matches via {provider.__class__.__name__}", flush=True)
         return jsonify(results)
     except Exception as e:
         logger.error("Geocoding error for '%s': %s", query, e)
+        print(f"[TERRA-PREDICT] [GEOCODE-ERROR] Query='{query}': {e}", flush=True)
         return jsonify({"error": f"Place search failed: {str(e)}"}), 500
 
 
@@ -273,6 +280,9 @@ def predict_route_energy():
     origin_name = body.get("origin_name", "")
     dest_name = body.get("dest_name", "")
 
+    t0 = time.time()
+    print(f"[TERRA-PREDICT] [PREDICT-REQUEST] Origin: '{origin_name}' ({origin_lat:.4f},{origin_lon:.4f}) ➔ Dest: '{dest_name}' ({dest_lat:.4f},{dest_lon:.4f}) | Preset: {preset_id}", flush=True)
+
     try:
         prediction = route_engine.predict_route(
             origin_lon=origin_lon,
@@ -290,12 +300,26 @@ def predict_route_energy():
             custom_regen_efficiency=custom_regen,
             force_refresh=force_refresh,
         )
+        dt = time.time() - t0
+        meta = prediction.get("meta", {})
+        phys_sum = prediction.get("physics", {}).get("summary", {})
+        print(
+            f"[TERRA-PREDICT] [PREDICT-SUCCESS] Elapsed: {dt:.2f}s | "
+            f"Distance: {meta.get('total_distance_km')} km | "
+            f"Waypoints: {len(prediction.get('elevations_m', []))} | "
+            f"Energy: {phys_sum.get('terrain_energy_kwh')} kWh | "
+            f"Regen: {phys_sum.get('total_regen_kwh')} kWh | "
+            f"Arrival SoC: {phys_sum.get('arrival_soc_pct')}%",
+            flush=True,
+        )
         return jsonify(prediction)
     except ValueError as ve:
         # User validation error (e.g. identical origin and destination)
+        print(f"[TERRA-PREDICT] [PREDICT-VALIDATION-ERROR] {ve}", flush=True)
         return jsonify({"error": str(ve)}), 400
     except Exception as e:
         logger.error("Route prediction failed: %s", e)
+        print(f"[TERRA-PREDICT] [PREDICT-ERROR] {e}", flush=True)
         return jsonify({
             "error": f"Route prediction failed: {str(e)}. Try loading an offline demo route or selecting nearby roads."
         }), 502

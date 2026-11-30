@@ -53,15 +53,20 @@ def compute_cumulative_distances(coordinates: list[list[float]]) -> list[float]:
 
 
 def get_adaptive_interval_m(total_distance_m: float) -> float:
-    """Determine optimal resampling interval based on route length to keep API requests under 5 batches."""
+    """Determine optimal resampling interval based on route length.
+
+    Keeps resolution high for short-to-medium routes (< 100 km) at 50-100m,
+    while scaling smoothly for long highway routes (> 100 km) to prevent
+    excessive API chunking.
+    """
     if total_distance_m < 15000.0:
         return config.SHORT_ROUTE_INTERVAL_M  # 50m for routes < 15 km
-    elif total_distance_m <= 150000.0:
-        return config.DEFAULT_RESAMPLE_INTERVAL_M  # 100m for routes up to 150 km
+    elif total_distance_m <= 100000.0:
+        return config.DEFAULT_RESAMPLE_INTERVAL_M  # 100m for routes up to 100 km
     else:
-        # For routes > 150 km, scale interval so points <= 450 (5 batches of 90)
-        target_points = 400.0
-        return max(200.0, total_distance_m / target_points)
+        # For routes > 100 km, scale interval so points <= 300
+        target_points = 250.0
+        return max(150.0, total_distance_m / target_points)
 
 
 def resample_polyline(

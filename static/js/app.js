@@ -3,6 +3,59 @@
  * Client-Side Application Core (ES Module)
  */
 
+// ====================================================================
+// Terra Predict Deep Telemetry Console Logger
+// ====================================================================
+const LOG_PREFIX = '[TERRA-PREDICT]';
+
+function appLog(section, message, data = null) {
+  const time = new Date().toISOString().substring(11, 23);
+  const tag = `${LOG_PREFIX} [${time}] [${section}]`;
+  const style = 'color: #00e5ff; font-weight: bold; background: #061124; padding: 2px 6px; border-radius: 3px;';
+  if (data !== null && data !== undefined) {
+    console.log(`%c${tag}`, style, message, data);
+  } else {
+    console.log(`%c${tag}`, style, message);
+  }
+}
+
+function appWarn(section, message, data = null) {
+  const time = new Date().toISOString().substring(11, 23);
+  const tag = `${LOG_PREFIX} [${time}] [${section}] ⚠️`;
+  const style = 'color: #f59e0b; font-weight: bold; background: #261501; padding: 2px 6px; border-radius: 3px;';
+  if (data !== null && data !== undefined) {
+    console.warn(`%c${tag}`, style, message, data);
+  } else {
+    console.warn(`%c${tag}`, style, message);
+  }
+}
+
+function appError(section, message, error = null) {
+  const time = new Date().toISOString().substring(11, 23);
+  const tag = `${LOG_PREFIX} [${time}] [${section}] ❌`;
+  const style = 'color: #ef4444; font-weight: bold; background: #290404; padding: 2px 6px; border-radius: 3px;';
+  if (error !== null && error !== undefined) {
+    console.error(`%c${tag}`, style, message, error);
+  } else {
+    console.error(`%c${tag}`, style, message);
+  }
+}
+
+// Window Lifecycle & Error Listeners
+window.addEventListener('beforeunload', () => {
+  appLog('LIFECYCLE', 'Tab is closing or reloading. Tearing down background handlers...');
+  if (state.isLiveGpsTracking) stopLiveGpsTracking();
+  if (state.isPlaying) pauseSimulation();
+});
+
+window.addEventListener('error', (event) => {
+  appError('WINDOW-ERROR', `Uncaught exception: ${event.message} at ${event.filename}:${event.lineno}`, event.error);
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  appError('PROMISE-REJECTION', `Unhandled promise rejection: ${event.reason}`, event.reason);
+});
+
 // Application State
 const state = {
   origin: null,           // { name, display_name, lon, lat }
@@ -150,9 +203,11 @@ const elements = {
 // Initialization
 // ====================================================================
 document.addEventListener('DOMContentLoaded', async () => {
+  appLog('INIT', 'DOM fully loaded. Bootstrapping Terra Predict frontend...');
   // Read initial configuration from body dataset or config endpoint
   state.activeProvider = document.body.dataset.provider || 'free_keyless';
   state.googleMapsApiKey = document.body.dataset.googleKey || '';
+  appLog('INIT', `Initial dataset parsed: provider=${state.activeProvider}, hasGoogleKey=${Boolean(state.googleMapsApiKey)}`);
 
   await loadServerConfig();
   initMapSystem();
@@ -162,24 +217,30 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   updateProviderUI();
   updateConfirmButtonState();
+  appLog('INIT', 'Terra Predict core initialization complete and ready for route input.');
 });
 
 // Load runtime config from server
 async function loadServerConfig() {
+  appLog('CONFIG', 'Fetching runtime provider configuration from /api/config...');
   try {
     const res = await fetch('/api/config');
     if (res.ok) {
       const data = await res.json();
       state.activeProvider = data.provider || 'free_keyless';
       state.googleMapsApiKey = data.google_api_key || '';
+      appLog('CONFIG', `Server config loaded successfully: activeProvider=${state.activeProvider}, keyPresent=${Boolean(state.googleMapsApiKey)}`);
+    } else {
+      appWarn('CONFIG', `Failed to load /api/config: HTTP ${res.status}`);
     }
   } catch (e) {
-    console.warn('Failed to load server config:', e);
+    appError('CONFIG', 'Network error fetching server config:', e);
   }
 }
 
 function updateProviderUI() {
   const isGoogle = state.activeProvider === 'google' && Boolean(state.googleMapsApiKey);
+  appLog('PROVIDER', `Updating provider badge UI. isGoogle=${isGoogle}, provider=${state.activeProvider}`);
   
   if (isGoogle) {
     elements.activeProviderBadge.textContent = 'Provider: Google Maps Platform';
@@ -194,7 +255,7 @@ function updateProviderUI() {
     elements.controlBoxProviderStatus.textContent = 'Free Open APIs (OSRM + Open-Meteo)';
     elements.controlBoxProviderStatus.style.borderColor = '#00e676';
     elements.controlBoxProviderStatus.style.color = '#00e676';
-    elements.mapEngineBadge.textContent = 'Engine: Leaflet (OSM / Carto Dark)';
+    elements.mapEngineBadge.textContent = 'Engine: Leaflet (OpenStreetMap Dark)';
   }
 }
 
@@ -202,6 +263,7 @@ function updateProviderUI() {
 // Map System: Dual Leaflet & Google Maps Embedded Engines
 // ====================================================================
 function initMapSystem() {
+  appLog('MAP', `Initializing map system. Provider=${state.activeProvider}, GoogleKey=${Boolean(state.googleMapsApiKey)}`);
   if (state.activeProvider === 'google' && state.googleMapsApiKey) {
     loadGoogleMapsApi(() => {
       initGoogleMap();
@@ -216,15 +278,17 @@ function initLeafletMap() {
   const container = document.getElementById('map');
   container.innerHTML = ''; // Clear any previous instance
 
+  appLog('MAP-LEAFLET', 'Mounting Leaflet embedded map on #map container...');
   leafletMap = L.map('map', {
     zoomControl: true,
     attributionControl: false,
   }).setView([25.85, 91.85], 9);
 
-  // High-contrast Dark Tiles (CartoDB dark-matter)
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  // OpenStreetMap Standard Tiles (100% Free, Zero Key, No Watermark)
+  // Styled with dark telemetry filter via CSS (.leaflet-tile-pane .leaflet-tile)
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
-    subdomains: 'abcd',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors',
   }).addTo(leafletMap);
 
   // Custom Car Marker Icon
@@ -249,20 +313,26 @@ function initLeafletMap() {
   });
 
   leafletCarMarker = L.marker([25.85, 91.85], { icon: carIcon, zIndexOffset: 1000 }).addTo(leafletMap);
+  appLog('MAP-LEAFLET', 'Leaflet map initialized successfully with OpenStreetMap Dark Tiles at [25.85, 91.85].');
 }
 
 function loadGoogleMapsApi(callback) {
   if (window.google && window.google.maps) {
+    appLog('MAP-GOOGLE', 'Google Maps JS API already loaded in window.');
     callback();
     return;
   }
+  appLog('MAP-GOOGLE', 'Injecting Google Maps JavaScript API script tag...');
   const script = document.createElement('script');
   script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(state.googleMapsApiKey)}&libraries=places,geometry`;
   script.async = true;
   script.defer = true;
-  script.onload = callback;
+  script.onload = () => {
+    appLog('MAP-GOOGLE', 'Google Maps JS SDK loaded successfully.');
+    callback();
+  };
   script.onerror = () => {
-    console.warn('Google Maps JS API failed to load; falling back to Leaflet.');
+    appWarn('MAP-GOOGLE', 'Google Maps JS API failed to load; falling back to OpenStreetMap Leaflet.');
     showBanner('Google Maps JS API load failed. Reverting to zero-key open-source Leaflet map.', 'warning');
     initLeafletMap();
   };
@@ -927,8 +997,14 @@ function renderWindowCard(prefix, data) {
 // Playback Simulation Loop
 // ====================================================================
 function startSimulation() {
+  if (!state.routePayload) {
+    appWarn('SIMULATOR', 'Cannot start simulation: no route is currently analyzed.');
+    showBanner('Please analyze a route first before starting the driving simulator.', 'warning');
+    return;
+  }
   if (state.isPlaying) return;
   state.isPlaying = true;
+  appLog('SIMULATOR', `Driving simulation started at speed ${state.playSpeed}x.`);
   elements.playPauseBtn.textContent = '⏸ Pause';
   elements.hudTrackingMode.textContent = `SIMULATOR RUNNING (${state.playSpeed}x)`;
   elements.hudTrackingMode.className = 'badge badge-live';
@@ -944,6 +1020,7 @@ function startSimulation() {
     const newDist = state.currentDistanceM + speedMs * dt;
 
     if (newDist >= state.totalDistanceM) {
+      appLog('SIMULATOR', 'Simulation reached destination milestone (100%). Simulation finished.');
       updateScrubberPosition(state.totalDistanceM);
       pauseSimulation();
       return;
@@ -957,9 +1034,12 @@ function startSimulation() {
 }
 
 function pauseSimulation() {
+  if (state.isPlaying) {
+    appLog('SIMULATOR', `Simulation paused at ${(state.currentDistanceM / 1000).toFixed(2)} km.`);
+  }
   state.isPlaying = false;
   elements.playPauseBtn.textContent = '▶ Play';
-  elements.hudTrackingMode.textContent = 'SIMULATOR PAUSED';
+  elements.hudTrackingMode.textContent = 'SIMULATOR READY';
   elements.hudTrackingMode.className = 'badge badge-simulated';
   if (state.animFrameId) {
     cancelAnimationFrame(state.animFrameId);
@@ -971,6 +1051,7 @@ function pauseSimulation() {
 // Live GPS Tracking Mode
 // ====================================================================
 function toggleLiveGpsTracking() {
+  appLog('GPS-LIVE', `Toggle live GPS clicked. Currently active: ${state.isLiveGpsTracking}`);
   if (state.isLiveGpsTracking) {
     // Stop tracking
     if (state.gpsWatchId !== null) {
@@ -982,20 +1063,24 @@ function toggleLiveGpsTracking() {
     elements.trackGpsBtn.innerHTML = '<span class="gps-pulse"></span> 📍 Track My Live GPS';
     elements.hudTrackingMode.textContent = 'SIMULATOR READY';
     elements.hudTrackingMode.className = 'badge badge-simulated';
+    appLog('GPS-LIVE', 'Live GPS tracking stopped.');
     showBanner('Live GPS tracking stopped. Returned to simulator mode.', 'info');
   } else {
     // Start tracking
     if (!navigator.geolocation) {
+      appWarn('GPS-LIVE', 'Geolocation API not supported by browser.');
       showBanner('Geolocation is not supported by your browser.', 'error');
       return;
     }
 
     if (!state.routePayload) {
+      appWarn('GPS-LIVE', 'Cannot start live GPS tracking without an active route.');
       showBanner('Please analyze a route first before starting live GPS tracking.', 'warning');
       return;
     }
 
     pauseSimulation();
+    appLog('GPS-LIVE', 'Starting watchPosition with highAccuracy=true...');
     showBanner('Requesting device GPS position...', 'info');
 
     state.gpsWatchId = navigator.geolocation.watchPosition(
@@ -1008,14 +1093,16 @@ function toggleLiveGpsTracking() {
 
         const lat = pos.coords.latitude;
         const lon = pos.coords.longitude;
+        const speed = pos.coords.speed !== null ? (pos.coords.speed * 3.6).toFixed(1) : '0.0';
 
         // Snap GPS coordinate to nearest point on route
         const snappedDistanceM = findNearestRouteDistance(lon, lat);
+        appLog('GPS-LIVE', `Position fix: lat=${lat.toFixed(5)}, lon=${lon.toFixed(5)}, speed=${speed} km/h -> Snapped to ${(snappedDistanceM/1000).toFixed(2)} km`);
         updateScrubberPosition(snappedDistanceM);
         showBanner(null);
       },
       (err) => {
-        console.error('GPS Watch error:', err);
+        appError('GPS-LIVE', `GPS Watch error: ${err.message}`, err);
         state.isLiveGpsTracking = false;
         elements.trackGpsBtn.classList.remove('active');
         elements.trackGpsBtn.innerHTML = '<span class="gps-pulse"></span> 📍 Track My Live GPS';
@@ -1055,25 +1142,34 @@ function findNearestRouteDistance(targetLon, targetLat) {
 // "Use My GPS" Origin Quick-Fill
 // ====================================================================
 function handleUseMyGps() {
+  appLog('GPS', '"Use My GPS" clicked by user.');
   if (!navigator.geolocation) {
+    appWarn('GPS', 'Geolocation API not supported by browser.');
     showBanner('Geolocation is not supported by your browser.', 'error');
     return;
   }
 
   elements.useMyGpsBtn.disabled = true;
   elements.useMyGpsBtn.innerHTML = '<span class="gps-icon">⏳</span> Locating...';
+  appLog('GPS', 'Requesting device position via navigator.geolocation.getCurrentPosition (highAccuracy=true)...');
 
   navigator.geolocation.getCurrentPosition(
     async (pos) => {
       const lat = pos.coords.latitude;
       const lon = pos.coords.longitude;
+      const accuracy = pos.coords.accuracy;
+      appLog('GPS', `Position acquired: lat=${lat.toFixed(5)}, lon=${lon.toFixed(5)}, accuracy=${accuracy}m`);
 
       try {
+        appLog('GPS', `Reverse geocoding coordinates (${lat}, ${lon}) via /api/reverse-geocode...`);
         const res = await fetch(`/api/reverse-geocode?lat=${lat}&lon=${lon}`);
         let placeName = `GPS (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
         if (res.ok) {
           const data = await res.json();
           placeName = data.display_name || data.name || placeName;
+          appLog('GPS', `Reverse geocoded location name: "${placeName}"`);
+        } else {
+          appWarn('GPS', `Reverse geocode returned HTTP ${res.status}`);
         }
 
         elements.originInput.value = placeName;
@@ -1085,9 +1181,10 @@ function handleUseMyGps() {
           lat: lat,
           lon: lon,
         };
-
+        appLog('GPS', 'Origin state set to GPS position:', state.origin);
         showBanner(`Origin set to your GPS location: ${placeName}`, 'info');
       } catch (e) {
+        appError('GPS', 'Reverse geocode fetch failed:', e);
         elements.originInput.value = `Current Location (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
         state.origin = {
           name: 'My GPS Location',
@@ -1102,6 +1199,7 @@ function handleUseMyGps() {
       }
     },
     (err) => {
+      appError('GPS', `Geolocation error (${err.code}): ${err.message}`, err);
       elements.useMyGpsBtn.disabled = false;
       elements.useMyGpsBtn.innerHTML = '<span class="gps-icon">🎯</span> Use My GPS';
       showBanner(`GPS Location denied or unavailable: ${err.message}`, 'warning');
@@ -1118,12 +1216,14 @@ function setupAutocomplete(inputEl, suggestionsEl, clearBtn, stateKey) {
 
   inputEl.addEventListener('input', () => {
     const query = inputEl.value.trim();
+    appLog('AUTOCOMPLETE', `User typing on ${stateKey}: "${query}"`);
     if (query.length > 0) {
       clearBtn.classList.remove('hidden');
     } else {
       clearBtn.classList.add('hidden');
       suggestionsEl.classList.add('hidden');
       state[stateKey] = null;
+      appLog('AUTOCOMPLETE', `Cleared ${stateKey} state.`);
       updateConfirmButtonState();
       return;
     }
@@ -1131,18 +1231,24 @@ function setupAutocomplete(inputEl, suggestionsEl, clearBtn, stateKey) {
     clearTimeout(debounceTimeout);
     debounceTimeout = setTimeout(async () => {
       if (query.length < 2) return;
+      appLog('AUTOCOMPLETE', `Debounced 300ms trigger: Querying /api/geocode for "${query}"...`);
       try {
         const res = await fetch(`/api/geocode?q=${encodeURIComponent(query)}&limit=5`);
-        if (!res.ok) return;
+        if (!res.ok) {
+          appWarn('AUTOCOMPLETE', `Geocode returned HTTP ${res.status}`);
+          return;
+        }
         const places = await res.json();
+        appLog('AUTOCOMPLETE', `Received ${places.length} places for "${query}":`, places);
         renderSuggestions(places, suggestionsEl, inputEl, stateKey);
       } catch (e) {
-        console.warn('Geocode autocomplete error:', e);
+        appError('AUTOCOMPLETE', 'Geocode autocomplete error:', e);
       }
     }, 300);
   });
 
   clearBtn.addEventListener('click', () => {
+    appLog('AUTOCOMPLETE', `Clear button clicked for ${stateKey}.`);
     inputEl.value = '';
     clearBtn.classList.add('hidden');
     suggestionsEl.classList.add('hidden');
@@ -1154,6 +1260,7 @@ function setupAutocomplete(inputEl, suggestionsEl, clearBtn, stateKey) {
 function renderSuggestions(places, suggestionsEl, inputEl, stateKey) {
   suggestionsEl.innerHTML = '';
   if (!places || places.length === 0) {
+    appLog('AUTOCOMPLETE', `No suggestion items to render for ${stateKey}.`);
     suggestionsEl.classList.add('hidden');
     return;
   }
@@ -1166,6 +1273,7 @@ function renderSuggestions(places, suggestionsEl, inputEl, stateKey) {
       <span class="suggestion-details">${escapeHtml(place.display_name)}</span>
     `;
     div.addEventListener('click', () => {
+      appLog('AUTOCOMPLETE', `Place selected for ${stateKey}: "${place.display_name}" [lon: ${place.lon}, lat: ${place.lat}]`);
       inputEl.value = place.display_name;
       state[stateKey] = place;
       suggestionsEl.classList.add('hidden');
@@ -1210,6 +1318,8 @@ function updateConfirmButtonState() {
 // Route Prediction Pipeline
 // ====================================================================
 async function runPrediction(params = {}) {
+  appLog('PREDICT', 'Initiating route prediction pipeline with params:', params);
+  const startTime = performance.now();
   showBanner(null);
   elements.predictBtn.disabled = true;
   elements.predictBtn.innerHTML = '<span class="btn-icon">⏳</span> Computing Dynamics...';
@@ -1237,8 +1347,10 @@ async function runPrediction(params = {}) {
     if (isDemo) {
       payloadBody.is_demo = true;
       payloadBody.demo_type = demoType;
+      appLog('PREDICT', `Using offline demo route preset: "${demoType}"`);
     } else {
       if (!state.origin || !state.destination) {
+        appWarn('PREDICT', 'Prediction blocked: Origin or Destination missing.', { origin: state.origin, destination: state.destination });
         showBanner('Please select valid origin and destination locations.', 'warning');
         return;
       }
@@ -1248,28 +1360,49 @@ async function runPrediction(params = {}) {
       payloadBody.dest_lat = state.destination.lat;
       payloadBody.origin_name = state.origin.name;
       payloadBody.dest_name = state.destination.name;
+      appLog('PREDICT', `Routing from "${state.origin.display_name}" (${state.origin.lat}, ${state.origin.lon}) to "${state.destination.display_name}" (${state.destination.lat}, ${state.destination.lon})`);
     }
 
+    appLog('PREDICT', 'POST /api/predict dispatching payload:', payloadBody);
     const response = await fetch('/api/predict', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payloadBody),
     });
 
+    appLog('PREDICT', `HTTP ${response.status} response received. Parsing JSON...`);
     const data = await response.json();
 
     if (!response.ok || data.error) {
       throw new Error(data.error || 'Failed to predict route energy');
     }
 
+    const elapsed = ((performance.now() - startTime) / 1000).toFixed(2);
+    appLog('PREDICT', `Route prediction calculated in ${elapsed}s! Summary:`, {
+      distance_km: data.meta.total_distance_km,
+      waypoints: data.elevations_m.length,
+      net_energy_kwh: data.physics.summary.terrain_energy_kwh,
+      regen_kwh: data.physics.summary.total_regen_kwh,
+      arrival_soc: `${data.physics.summary.arrival_soc_pct}%`,
+      ascent_m: data.physics.summary.total_ascent_m,
+      descent_m: data.physics.summary.total_descent_m,
+    });
+
     state.routePayload = data;
     state.totalDistanceM = data.distances_km[data.distances_km.length - 1] * 1000;
     state.currentDistanceM = 0;
 
+    // Pause any prior simulation loop
+    pauseSimulation();
+
     // Render components
+    appLog('PREDICT', 'Rendering route polylines on map...');
     renderRouteOnMap(data);
+    appLog('PREDICT', 'Updating dual synchronized analytical charts...');
     updateCharts(data);
+    appLog('PREDICT', 'Populating engineering KPIs...');
     populateKPIs(data);
+    appLog('PREDICT', 'Evaluating route safety warnings...');
     renderRouteWarnings(data);
 
     // Update scrubber bounds and reset position
@@ -1280,11 +1413,13 @@ async function runPrediction(params = {}) {
     updateProviderUI();
 
     if (data.meta.fallback_warning) {
+      appWarn('PREDICT', 'Provider fallback warning:', data.meta.fallback_warning);
       showBanner(data.meta.fallback_warning, 'warning');
     }
+    appLog('PREDICT', 'Route analysis pipeline complete! All views ready.');
 
   } catch (err) {
-    console.error('Prediction error:', err);
+    appError('PREDICT', 'Error during route energy prediction:', err);
     showBanner(err.message, 'error');
   } finally {
     elements.predictBtn.disabled = false;
@@ -1380,6 +1515,7 @@ function setupEventListeners() {
 
   // Swap button
   elements.swapBtn.addEventListener('click', () => {
+    appLog('CONTROL', 'Swap Origin/Destination clicked.');
     const tempText = elements.originInput.value;
     elements.originInput.value = elements.destInput.value;
     elements.destInput.value = tempText;
@@ -1394,6 +1530,7 @@ function setupEventListeners() {
     if (elements.destInput.value) elements.clearDestBtn.classList.remove('hidden');
     else elements.clearDestBtn.classList.add('hidden');
 
+    appLog('CONTROL', 'Swapped Origin and Destination:', { origin: state.origin, destination: state.destination });
     updateConfirmButtonState();
   });
 
@@ -1406,6 +1543,7 @@ function setupEventListeners() {
       const dest = e.currentTarget.getAttribute('data-dest');
       const destLat = parseFloat(e.currentTarget.getAttribute('data-dest-lat'));
       const destLon = parseFloat(e.currentTarget.getAttribute('data-dest-lon'));
+      appLog('CONTROL', `Quick Corridor selected: "${orig}" ➔ "${dest}"`);
 
       elements.originInput.value = orig;
       elements.destInput.value = dest;
@@ -1424,11 +1562,13 @@ function setupEventListeners() {
   elements.toggleParamsBtn.addEventListener('click', () => {
     const isHidden = elements.paramsDrawer.classList.toggle('hidden');
     elements.paramsToggleArrow.style.transform = isHidden ? 'rotate(-90deg)' : 'rotate(0deg)';
+    appLog('CONTROL', `Vehicle parameters drawer toggled: open=${!isHidden}`);
   });
 
   // Preset selector auto-updates default values
   elements.presetSelect.addEventListener('change', async (e) => {
     const selectedId = e.target.value;
+    appLog('VEHICLE', `Preset selector changed to: "${selectedId}"`);
     try {
       const res = await fetch('/api/vehicle-presets');
       if (res.ok) {
@@ -1440,24 +1580,30 @@ function setupEventListeners() {
           elements.speedInput.value = p.default_cruise_speed_kmh;
           elements.paramRegenEff.value = Math.round(p.regen_efficiency * 100);
           elements.regenEffVal.textContent = `${Math.round(p.regen_efficiency * 100)}%`;
+          appLog('VEHICLE', `Applied preset specs:`, p);
         }
       }
     } catch (err) {
-      console.warn('Error loading preset specs:', err);
+      appError('VEHICLE', 'Error loading preset specs:', err);
     }
   });
 
   // Sliders readouts
   elements.socSlider.addEventListener('input', (e) => {
     elements.socVal.textContent = `${e.target.value}%`;
+    appLog('VEHICLE', `Starting SoC adjusted to: ${e.target.value}%`);
   });
 
   elements.paramRegenEff.addEventListener('input', (e) => {
     elements.regenEffVal.textContent = `${e.target.value}%`;
+    appLog('VEHICLE', `Regen efficiency adjusted to: ${e.target.value}%`);
   });
 
   // Confirm Route button
-  elements.predictBtn.addEventListener('click', () => runPrediction());
+  elements.predictBtn.addEventListener('click', () => {
+    appLog('CONTROL', 'User clicked "Confirm & Analyze Route" button.');
+    runPrediction();
+  });
 
   // GPS Tracking Toggle
   elements.trackGpsBtn.addEventListener('click', toggleLiveGpsTracking);
@@ -1467,10 +1613,12 @@ function setupEventListeners() {
     pauseSimulation();
     const pct = parseFloat(e.target.value);
     const targetM = (pct / 100) * state.totalDistanceM;
+    appLog('SCRUBBER', `User dragged distance scrubber to ${pct.toFixed(1)}% (${(targetM / 1000).toFixed(2)} km)`);
     updateScrubberPosition(targetM);
   });
 
   elements.playPauseBtn.addEventListener('click', () => {
+    appLog('SIMULATOR', `Play/Pause button clicked. Currently playing: ${state.isPlaying}`);
     if (state.isPlaying) {
       pauseSimulation();
     } else {
@@ -1479,6 +1627,7 @@ function setupEventListeners() {
   });
 
   elements.resetScrubBtn.addEventListener('click', () => {
+    appLog('SIMULATOR', 'Reset scrubber button clicked.');
     pauseSimulation();
     updateScrubberPosition(0);
   });
@@ -1488,6 +1637,7 @@ function setupEventListeners() {
       elements.speedButtons.forEach(b => b.classList.remove('active'));
       e.currentTarget.classList.add('active');
       state.playSpeed = parseFloat(e.currentTarget.getAttribute('data-speed')) || 1;
+      appLog('SIMULATOR', `Playback speed multiplier set to: ${state.playSpeed}x`);
       if (state.isPlaying) {
         elements.hudTrackingMode.textContent = `SIMULATOR RUNNING (${state.playSpeed}x)`;
       }
@@ -1533,6 +1683,7 @@ function setupEventListeners() {
 }
 
 function openSettingsModal() {
+  appLog('SETTINGS', 'Settings modal opened.');
   elements.settingsModal.classList.remove('hidden');
   elements.modalStatusMsg.classList.add('hidden');
   elements.googleMapsApiKeyInput.value = state.googleMapsApiKey || '';
@@ -1548,14 +1699,17 @@ function openSettingsModal() {
 }
 
 function closeSettingsModal() {
+  appLog('SETTINGS', 'Settings modal closed.');
   elements.settingsModal.classList.add('hidden');
 }
 
 async function saveAndApplySettings() {
   const selectedProvider = document.querySelector('input[name="providerOption"]:checked').value;
   const key = elements.googleMapsApiKeyInput.value.trim();
+  appLog('SETTINGS', `Save & Apply clicked: provider=${selectedProvider}, keyLength=${key.length}`);
 
   if (selectedProvider === 'google' && !key) {
+    appWarn('SETTINGS', 'Google mode selected but API key was empty.');
     elements.modalStatusMsg.textContent = 'Please enter a valid Google Maps API Key to enable Google Maps Mode.';
     elements.modalStatusMsg.className = 'modal-status error';
     elements.modalStatusMsg.classList.remove('hidden');
@@ -1566,6 +1720,7 @@ async function saveAndApplySettings() {
   elements.testAndSaveSettingsBtn.textContent = 'Saving & Verifying...';
 
   try {
+    appLog('SETTINGS', 'Sending POST /api/config to persist provider settings...');
     const res = await fetch('/api/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1579,6 +1734,7 @@ async function saveAndApplySettings() {
     if (res.ok) {
       state.activeProvider = data.provider;
       state.googleMapsApiKey = data.google_api_key || key;
+      appLog('SETTINGS', `Provider updated successfully: ${state.activeProvider}`);
 
       elements.modalStatusMsg.textContent = `Provider saved: ${state.activeProvider === 'google' ? 'Google Maps Platform' : 'Zero-Key Open APIs'}.`;
       elements.modalStatusMsg.className = 'modal-status success';
@@ -1599,6 +1755,7 @@ async function saveAndApplySettings() {
       throw new Error(data.error || 'Failed to update settings');
     }
   } catch (err) {
+    appError('SETTINGS', 'Failed to save provider settings:', err);
     elements.modalStatusMsg.textContent = `Error: ${err.message}`;
     elements.modalStatusMsg.className = 'modal-status error';
     elements.modalStatusMsg.classList.remove('hidden');
