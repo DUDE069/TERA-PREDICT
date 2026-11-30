@@ -39,6 +39,7 @@ def run_all_tests() -> int:
     from tests.test_recommendations import TestRouteAheadAssistant
     from tests.test_api import TestFlaskAPI
     from tests.test_hardware import TestHardwareBridge, TestHardwareRESTEndpoints
+    from tests.test_loop_checkpoints import TestLoopEngineeringCheckpoints
 
     test_classes = [
         ("Phase 1: EV Physics Engine", TestEVPhysicsEngine),
@@ -48,6 +49,7 @@ def run_all_tests() -> int:
         ("Phase 4: Web Dashboard & REST APIs", TestFlaskAPI),
         ("Phase 5A: Hardware Bridge Unit Logic", TestHardwareBridge),
         ("Phase 5B: Hardware REST Telemetry Endpoints", TestHardwareRESTEndpoints),
+        ("Phase 6: 7-Point Loop Engineering Checkpoints", TestLoopEngineeringCheckpoints),
     ]
 
     for label, cls in test_classes:

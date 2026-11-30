@@ -20,7 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import config
 from config import EV_PRESETS, DEFAULT_PRESET_ID
-from src.providers import get_data_provider
+from src.providers import get_data_provider, set_runtime_provider
 from src.route_engine import route_engine
 from src.recommendations import RouteAheadAssistant
 
@@ -48,8 +48,55 @@ def index():
         presets=EV_PRESETS,
         default_preset_id=DEFAULT_PRESET_ID,
         provider_name=config.DATA_PROVIDER,
+        google_maps_api_key=config.GOOGLE_MAPS_API_KEY,
         hardware_bridge_enabled=hardware_bridge_enabled,
     )
+
+
+@app.route("/api/config", methods=["GET", "POST"])
+def provider_config():
+    """Get or update active data provider and Google Maps Platform API key at runtime."""
+    if request.method == "POST":
+        body = request.get_json(force=True, silent=True) or {}
+        new_provider = body.get("provider", config.DATA_PROVIDER).strip().lower()
+        new_google_key = body.get("google_api_key")
+        
+        set_runtime_provider(new_provider, new_google_key)
+        return jsonify({
+            "status": "success",
+            "provider": config.DATA_PROVIDER,
+            "has_google_key": bool(config.GOOGLE_MAPS_API_KEY),
+            "google_api_key": config.GOOGLE_MAPS_API_KEY,
+        })
+
+    return jsonify({
+        "provider": config.DATA_PROVIDER,
+        "has_google_key": bool(config.GOOGLE_MAPS_API_KEY),
+        "google_api_key": config.GOOGLE_MAPS_API_KEY,
+    })
+
+
+@app.route("/api/reverse-geocode", methods=["GET"])
+def reverse_geocode_location():
+    """Resolve latitude and longitude to nearest address for GPS quick-fill."""
+    try:
+        lat = float(request.args.get("lat", 0.0))
+        lon = float(request.args.get("lon", 0.0))
+    except (ValueError, TypeError):
+        return jsonify({"error": "Invalid or missing lat/lon parameters"}), 400
+
+    try:
+        provider = get_data_provider()
+        res = provider.reverse_geocode(lat, lon)
+        return jsonify(res)
+    except Exception as e:
+        logger.error("Reverse geocode error for %f,%f: %s", lat, lon, e)
+        return jsonify({
+            "name": f"{lat:.4f}, {lon:.4f}",
+            "display_name": f"Location ({lat:.4f}, {lon:.4f})",
+            "lat": lat,
+            "lon": lon,
+        })
 
 
 @app.route("/api/health", methods=["GET"])
@@ -173,6 +220,20 @@ def predict_route_energy():
         except (ValueError, TypeError):
             custom_aux = None
 
+    custom_battery = body.get("custom_battery_capacity_kwh")
+    if custom_battery is not None:
+        try:
+            custom_battery = float(custom_battery)
+        except (ValueError, TypeError):
+            custom_battery = None
+
+    custom_regen = body.get("custom_regen_efficiency")
+    if custom_regen is not None:
+        try:
+            custom_regen = float(custom_regen)
+        except (ValueError, TypeError):
+            custom_regen = None
+
     force_refresh = bool(body.get("force_refresh", False))
 
     if is_demo:
@@ -190,6 +251,8 @@ def predict_route_energy():
                 cruise_speed_kmh=cruise_speed,
                 custom_mass_kg=custom_mass,
                 custom_aux_kw=custom_aux,
+                custom_battery_capacity_kwh=custom_battery,
+                custom_regen_efficiency=custom_regen,
             )
             return jsonify(prediction)
         except Exception as e:
@@ -223,6 +286,8 @@ def predict_route_energy():
             cruise_speed_kmh=cruise_speed,
             custom_mass_kg=custom_mass,
             custom_aux_kw=custom_aux,
+            custom_battery_capacity_kwh=custom_battery,
+            custom_regen_efficiency=custom_regen,
             force_refresh=force_refresh,
         )
         return jsonify(prediction)

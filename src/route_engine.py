@@ -34,10 +34,14 @@ class RouteEngine:
     """Central engine managing routes, terrain processing, caching, and energy simulation."""
 
     def __init__(self, provider: BaseDataProvider | None = None):
-        self.provider = provider or get_data_provider()
+        self._provider = provider
         self._inflight_lock = threading.Lock()
         self._inflight_requests: dict[str, threading.Event] = {}
         self._inflight_results: dict[str, dict[str, Any]] = {}
+
+    @property
+    def provider(self) -> BaseDataProvider:
+        return self._provider or get_data_provider()
 
     @staticmethod
     def _get_cache_key(origin_lon: float, origin_lat: float, dest_lon: float, dest_lat: float) -> str:
@@ -234,6 +238,8 @@ class RouteEngine:
         cruise_speed_kmh: float | None = None,
         custom_mass_kg: float | None = None,
         custom_aux_kw: float | None = None,
+        custom_battery_capacity_kwh: float | None = None,
+        custom_regen_efficiency: float | None = None,
         is_demo: bool = False,
         demo_type: str = "hilly",
         force_refresh: bool = False,
@@ -264,6 +270,8 @@ class RouteEngine:
             custom_mass_kg=custom_mass_kg,
             custom_speed_kmh=cruise_speed_kmh,
             custom_aux_kw=custom_aux_kw,
+            custom_battery_capacity_kwh=custom_battery_capacity_kwh,
+            custom_regen_efficiency=custom_regen_efficiency,
             initial_soc_pct=initial_soc_pct,
         )
 

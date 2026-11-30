@@ -23,12 +23,60 @@ import config
 logger = logging.getLogger("tera_predict.providers")
 
 
+def decode_google_polyline(polyline_str: str) -> list[list[float]]:
+    """Decode a Google encoded polyline string into a list of [lon, lat] coordinates."""
+    if not polyline_str:
+        return []
+
+    index, lat, lng = 0, 0, 0
+    coordinates = []
+    length = len(polyline_str)
+
+    while index < length:
+        # Decode latitude change
+        shift, result = 0, 0
+        while True:
+            if index >= length:
+                break
+            b = ord(polyline_str[index]) - 63
+            index += 1
+            result |= (b & 0x1F) << shift
+            shift += 5
+            if b < 0x20:
+                break
+        dlat = ~(result >> 1) if (result & 1) else (result >> 1)
+        lat += dlat
+
+        # Decode longitude change
+        shift, result = 0, 0
+        while True:
+            if index >= length:
+                break
+            b = ord(polyline_str[index]) - 63
+            index += 1
+            result |= (b & 0x1F) << shift
+            shift += 5
+            if b < 0x20:
+                break
+        dlng = ~(result >> 1) if (result & 1) else (result >> 1)
+        lng += dlng
+
+        coordinates.append([round(lng * 1e-5, 6), round(lat * 1e-5, 6)])
+
+    return coordinates
+
+
 class BaseDataProvider(ABC):
     """Abstract Base Class for routing, geocoding, and elevation providers."""
 
     @abstractmethod
     def geocode(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
         """Search places by query string and return list of matches with coordinates."""
+        pass
+
+    @abstractmethod
+    def reverse_geocode(self, lat: float, lon: float) -> dict[str, Any]:
+        """Convert GPS coordinates to nearest human-readable address."""
         pass
 
     @abstractmethod
@@ -137,6 +185,43 @@ class FreeKeylessProvider(BaseDataProvider):
             logger.error("Nominatim fallback geocoding failed for '%s': %s", clean_query, e)
 
         return []
+
+    def reverse_geocode(self, lat: float, lon: float) -> dict[str, Any]:
+        """Convert GPS coordinates to nearest human-readable address via Nominatim reverse."""
+        try:
+            params = {
+                "lat": f"{lat:.6f}",
+                "lon": f"{lon:.6f}",
+                "format": "json",
+                "zoom": 16,
+                "addressdetails": 1,
+            }
+            resp = self.session.get(
+                config.NOMINATIM_REVERSE_URL,
+                params=params,
+                timeout=config.API_REQUEST_TIMEOUT_SEC,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                display_name = data.get("display_name", "")
+                name = data.get("name") or (display_name.split(",")[0] if display_name else "") or f"{lat:.4f}, {lon:.4f}"
+                return {
+                    "name": name,
+                    "display_name": display_name or name,
+                    "lon": lon,
+                    "lat": lat,
+                    "source": "nominatim_reverse",
+                }
+        except Exception as e:
+            logger.warning("Nominatim reverse geocode error for %f,%f: %s", lat, lon, e)
+
+        return {
+            "name": f"{lat:.4f}, {lon:.4f}",
+            "display_name": f"GPS Location ({lat:.4f}, {lon:.4f})",
+            "lon": lon,
+            "lat": lat,
+            "source": "gps_fallback",
+        }
 
     def get_route(
         self,
@@ -291,6 +376,10 @@ class ORSProvider(BaseDataProvider):
             logger.warning("ORS geocoding failed: %s; falling back to keyless", e)
         return self.keyless_fallback.geocode(query, limit)
 
+    def reverse_geocode(self, lat: float, lon: float) -> dict[str, Any]:
+        """Reverse geocode via keyless fallback."""
+        return self.keyless_fallback.reverse_geocode(lat, lon)
+
     def get_route(
         self,
         origin_lon: float,
@@ -331,36 +420,125 @@ class ORSProvider(BaseDataProvider):
 
 
 class GoogleProvider(BaseDataProvider):
-    """Google Maps Platform Provider (Activated when DATA_PROVIDER=google and GOOGLE_MAPS_API_KEY is configured)."""
+    """Google Maps Platform Provider:
+    - Routing: Routes API v2 (POST https://routes.googleapis.com/directions/v2:computeRoutes)
+    - Autocomplete: Places API (New) & Geocoding API
+    - Elevation: Google Elevation API (https://maps.googleapis.com/maps/api/elevation/json)
+    - Reverse Geocoding: Google Geocoding API (https://maps.googleapis.com/maps/api/geocode/json)
+    """
 
     def __init__(self, api_key: str):
-        self.api_key = api_key
+        self.api_key = api_key.strip()
         self.session = requests.Session()
         self.keyless_fallback = FreeKeylessProvider()
 
     def geocode(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
-        """Geocode via Google Geocoding API."""
-        url = "https://maps.googleapis.com/maps/api/geocode/json"
+        """Search places via Google Places API (New) with Geocoding API and keyless fallbacks."""
+        clean_query = query.strip()
+        if not clean_query:
+            return []
+
+        # 1. Try Google Places API (New) Autocomplete
         try:
-            resp = self.session.get(url, params={"address": query, "key": self.api_key}, timeout=config.API_REQUEST_TIMEOUT_SEC)
+            url = config.GOOGLE_PLACES_AUTOCOMPLETE_URL
+            headers = {
+                "Content-Type": "application/json",
+                "X-Goog-Api-Key": self.api_key,
+            }
+            body = {"input": clean_query}
+            resp = self.session.post(url, headers=headers, json=body, timeout=config.API_REQUEST_TIMEOUT_SEC)
+            if resp.status_code == 200:
+                data = resp.json()
+                suggestions = data.get("suggestions", [])
+                results = []
+                for s in suggestions[:limit]:
+                    p = s.get("placePrediction", {})
+                    text_obj = p.get("text", {})
+                    place_id = p.get("placeId")
+                    disp_name = text_obj.get("text", clean_query)
+                    primary_name = p.get("structuredFormat", {}).get("mainText", {}).get("text", disp_name)
+
+                    if place_id:
+                        geo_url = config.GOOGLE_GEOCODING_API_URL
+                        geo_resp = self.session.get(
+                            geo_url,
+                            params={"place_id": place_id, "key": self.api_key},
+                            timeout=config.API_REQUEST_TIMEOUT_SEC,
+                        )
+                        if geo_resp.status_code == 200:
+                            g_data = geo_resp.json()
+                            g_res = g_data.get("results", [])
+                            if g_res:
+                                loc = g_res[0].get("geometry", {}).get("location", {})
+                                results.append({
+                                    "name": primary_name,
+                                    "display_name": disp_name,
+                                    "lon": float(loc.get("lng", 0.0)),
+                                    "lat": float(loc.get("lat", 0.0)),
+                                    "type": "place",
+                                    "source": "google_places_new",
+                                })
+                                continue
+                if results:
+                    return results
+        except Exception as e:
+            logger.warning("Google Places API (New) autocomplete error: %s; falling back to Geocoding API", e)
+
+        # 2. Try Google Geocoding API
+        try:
+            url = config.GOOGLE_GEOCODING_API_URL
+            resp = self.session.get(
+                url,
+                params={"address": clean_query, "key": self.api_key},
+                timeout=config.API_REQUEST_TIMEOUT_SEC,
+            )
             if resp.status_code == 200:
                 data = resp.json()
                 results = []
                 for item in data.get("results", [])[:limit]:
                     loc = item.get("geometry", {}).get("location", {})
                     results.append({
-                        "name": item.get("formatted_address", query).split(",")[0],
-                        "display_name": item.get("formatted_address", query),
+                        "name": item.get("formatted_address", clean_query).split(",")[0],
+                        "display_name": item.get("formatted_address", clean_query),
                         "lon": float(loc.get("lng", 0.0)),
                         "lat": float(loc.get("lat", 0.0)),
                         "type": "place",
-                        "source": "google",
+                        "source": "google_geocode",
                     })
                 if results:
                     return results
         except Exception as e:
-            logger.warning("Google geocoding failed: %s; falling back to keyless", e)
-        return self.keyless_fallback.geocode(query, limit)
+            logger.warning("Google Geocoding API failed: %s; falling back to keyless", e)
+
+        # 3. Fallback to keyless
+        return self.keyless_fallback.geocode(clean_query, limit)
+
+    def reverse_geocode(self, lat: float, lon: float) -> dict[str, Any]:
+        """Convert GPS coordinates to nearest address via Google Geocoding API."""
+        try:
+            url = config.GOOGLE_GEOCODING_API_URL
+            resp = self.session.get(
+                url,
+                params={"latlng": f"{lat:.6f},{lon:.6f}", "key": self.api_key},
+                timeout=config.API_REQUEST_TIMEOUT_SEC,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                results = data.get("results", [])
+                if results:
+                    formatted = results[0].get("formatted_address", "")
+                    name = formatted.split(",")[0] if formatted else f"{lat:.4f}, {lon:.4f}"
+                    return {
+                        "name": name,
+                        "display_name": formatted or name,
+                        "lon": lon,
+                        "lat": lat,
+                        "source": "google_reverse",
+                    }
+        except Exception as e:
+            logger.warning("Google reverse geocoding failed: %s; falling back to keyless", e)
+
+        return self.keyless_fallback.reverse_geocode(lat, lon)
 
     def get_route(
         self,
@@ -369,53 +547,145 @@ class GoogleProvider(BaseDataProvider):
         dest_lon: float,
         dest_lat: float,
     ) -> dict[str, Any]:
-        """Route via Google Directions API."""
-        url = "https://maps.googleapis.com/maps/api/directions/json"
-        params = {
-            "origin": f"{origin_lat},{origin_lon}",
-            "destination": f"{dest_lat},{dest_lon}",
-            "mode": "driving",
-            "key": self.api_key,
+        """Fetch driving route via Google Routes API v2 (modern computeRoutes)."""
+        url = config.GOOGLE_ROUTES_API_URL
+        headers = {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": self.api_key,
+            "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline",
         }
+        body = {
+            "origin": {
+                "location": {
+                    "latLng": {
+                        "latitude": origin_lat,
+                        "longitude": origin_lon,
+                    }
+                }
+            },
+            "destination": {
+                "location": {
+                    "latLng": {
+                        "latitude": dest_lat,
+                        "longitude": dest_lon,
+                    }
+                }
+            },
+            "travelMode": "DRIVE",
+            "routingPreference": "TRAFFIC_AWARE",
+        }
+
         try:
-            resp = self.session.get(url, params=params, timeout=config.API_REQUEST_TIMEOUT_SEC)
+            resp = self.session.post(url, headers=headers, json=body, timeout=config.API_REQUEST_TIMEOUT_SEC)
             if resp.status_code == 200:
                 data = resp.json()
                 routes = data.get("routes", [])
                 if routes:
-                    # Parse overview polyline or points
-                    leg = routes[0].get("legs", [{}])[0]
-                    points = []
-                    for step in leg.get("steps", []):
-                        start = step.get("start_location", {})
-                        points.append([start.get("lng"), start.get("lat")])
-                    end = leg.get("end_location", {})
-                    points.append([end.get("lng"), end.get("lat")])
-                    return {
-                        "coordinates": points,
-                        "total_distance_m": float(leg.get("distance", {}).get("value", 0.0)),
-                        "total_duration_s": float(leg.get("duration", {}).get("value", 0.0)),
-                        "provider": "google",
-                    }
+                    route = routes[0]
+                    distance_m = float(route.get("distanceMeters", 0.0))
+                    duration_raw = route.get("duration", "0s")
+                    if isinstance(duration_raw, str):
+                        duration_s = float(duration_raw.rstrip("s"))
+                    else:
+                        duration_s = float(duration_raw)
+                    encoded_poly = route.get("polyline", {}).get("encodedPolyline", "")
+                    coords = decode_google_polyline(encoded_poly)
+                    if len(coords) >= 2:
+                        return {
+                            "coordinates": coords,
+                            "total_distance_m": distance_m,
+                            "total_duration_s": duration_s,
+                            "provider": "google_routes_v2",
+                        }
+            else:
+                logger.warning("Google Routes API HTTP %d: %s; falling back to keyless", resp.status_code, resp.text)
         except Exception as e:
-            logger.warning("Google routing failed: %s; falling back to keyless", e)
+            logger.warning("Google Routes API error: %s; falling back to keyless", e)
+
+        # Fallback to keyless
         return self.keyless_fallback.get_route(origin_lon, origin_lat, dest_lon, dest_lat)
 
     def get_elevations(self, coordinates: list[list[float]]) -> list[float]:
-        """Fetch elevation via Google Elevation API or keyless fallback."""
-        return self.keyless_fallback.get_elevations(coordinates)
+        """Fetch terrain elevations via Google Elevation API with batched locations."""
+        if not coordinates:
+            return []
+
+        elevations: list[float] = []
+        batch_size = 400
+
+        for i in range(0, len(coordinates), batch_size):
+            batch = coordinates[i : i + batch_size]
+            loc_str = "|".join([f"{pt[1]:.6f},{pt[0]:.6f}" for pt in batch])
+
+            try:
+                resp = self.session.get(
+                    config.GOOGLE_ELEVATION_API_URL,
+                    params={"locations": loc_str, "key": self.api_key},
+                    timeout=config.API_REQUEST_TIMEOUT_SEC,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    status = data.get("status", "")
+                    if status == "OK":
+                        results = data.get("results", [])
+                        if len(results) == len(batch):
+                            elevations.extend([float(r.get("elevation", 0.0)) for r in results])
+                            continue
+            except Exception as e:
+                logger.warning("Google Elevation API batch failed: %s; falling back to keyless for batch", e)
+
+            # Fallback for this batch to keyless
+            fallback_elev = self.keyless_fallback.get_elevations(batch)
+            elevations.extend(fallback_elev)
+
+        return elevations
+
+
+# Singleton runtime instance and dynamic switcher
+_runtime_provider: BaseDataProvider | None = None
+
+
+def set_runtime_provider(provider_name: str, google_api_key: str | None = None) -> BaseDataProvider:
+    """Dynamically set the active data provider at runtime."""
+    global _runtime_provider
+    p_name = provider_name.lower().strip()
+    if p_name == "google":
+        key = (google_api_key or config.GOOGLE_MAPS_API_KEY).strip()
+        if key:
+            config.GOOGLE_MAPS_API_KEY = key
+            config.DATA_PROVIDER = "google"
+            _runtime_provider = GoogleProvider(api_key=key)
+            logger.info("Switched runtime provider to Google Maps Platform")
+            return _runtime_provider
+    elif p_name == "ors":
+        if config.ORS_API_KEY:
+            config.DATA_PROVIDER = "ors"
+            _runtime_provider = ORSProvider(api_key=config.ORS_API_KEY)
+            logger.info("Switched runtime provider to OpenRouteService")
+            return _runtime_provider
+
+    config.DATA_PROVIDER = "free_keyless"
+    _runtime_provider = FreeKeylessProvider()
+    logger.info("Switched runtime provider to Free Keyless Open APIs")
+    return _runtime_provider
 
 
 def get_data_provider() -> BaseDataProvider:
     """Factory creating the configured provider based on config.DATA_PROVIDER."""
+    global _runtime_provider
+    if _runtime_provider is not None:
+        return _runtime_provider
+
     provider_name = config.DATA_PROVIDER.lower().strip()
 
     if provider_name == "ors" and config.ORS_API_KEY:
         logger.info("Initializing OpenRouteService Provider (ORS)")
-        return ORSProvider(api_key=config.ORS_API_KEY)
+        _runtime_provider = ORSProvider(api_key=config.ORS_API_KEY)
     elif provider_name == "google" and config.GOOGLE_MAPS_API_KEY:
-        logger.info("Initializing Google Maps Provider")
-        return GoogleProvider(api_key=config.GOOGLE_MAPS_API_KEY)
+        logger.info("Initializing Google Maps Provider (Routes API v2 + Elevation API)")
+        _runtime_provider = GoogleProvider(api_key=config.GOOGLE_MAPS_API_KEY)
     else:
         logger.info("Initializing Default Keyless Provider (Photon + OSRM + Open-Meteo)")
-        return FreeKeylessProvider()
+        _runtime_provider = FreeKeylessProvider()
+
+    return _runtime_provider

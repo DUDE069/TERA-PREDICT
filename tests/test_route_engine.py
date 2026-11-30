@@ -29,8 +29,10 @@ from src.terrain import (
     resample_polyline,
     smooth_elevations,
     compute_gradients,
+    classify_terrain,
+    get_terrain_color,
 )
-from src.providers import FreeKeylessProvider, get_data_provider
+from src.providers import FreeKeylessProvider, GoogleProvider, decode_google_polyline, get_data_provider, set_runtime_provider
 from src.route_engine import RouteEngine
 
 
@@ -220,6 +222,47 @@ class TestRouteEngineAndCache(unittest.TestCase):
         summary = physics["summary"]
         self.assertGreater(summary["terrain_energy_kwh"], 0.0)
         self.assertGreater(summary["total_ascent_m"], 1000.0)
+
+    def test_google_polyline_decoding(self):
+        """Verify Google encoded polyline decoder algorithm."""
+        # Standard sample polyline: "_p~iF~ps|U_ulLnnqC_mqNvxq`@"
+        # Decodes to (38.5, -120.2), (40.7, -120.95), (43.252, -126.453)
+        encoded = "_p~iF~ps|U_ulLnnqC_mqNvxq`@"
+        coords = decode_google_polyline(encoded)
+        self.assertEqual(len(coords), 3)
+        # Note: coords returned as [lon, lat]
+        self.assertAlmostEqual(coords[0][1], 38.5, places=3)
+        self.assertAlmostEqual(coords[0][0], -120.2, places=3)
+        self.assertAlmostEqual(coords[1][1], 40.7, places=3)
+        self.assertAlmostEqual(coords[1][0], -120.95, places=3)
+
+    def test_terrain_classification_and_colors(self):
+        """Verify dynamic terrain classifications and corresponding color tags."""
+        self.assertEqual(classify_terrain(7.2), "Steep Climb")
+        self.assertEqual(get_terrain_color("Steep Climb"), "#ef4444")
+
+        self.assertEqual(classify_terrain(3.5), "Climb")
+        self.assertEqual(get_terrain_color("Climb"), "#f59e0b")
+
+        self.assertEqual(classify_terrain(0.2), "Flat")
+        self.assertEqual(classify_terrain(-1.2), "Flat")
+        self.assertEqual(get_terrain_color("Flat"), "#38bdf8")
+
+        self.assertEqual(classify_terrain(-3.0), "Downhill")
+        self.assertEqual(get_terrain_color("Downhill"), "#00e676")
+
+        self.assertEqual(classify_terrain(-7.5), "Steep Downhill")
+        self.assertEqual(get_terrain_color("Steep Downhill"), "#00e676")
+
+    def test_google_provider_graceful_fallback(self):
+        """Verify GoogleProvider degrades cleanly to keyless fallback if dummy key fails."""
+        dummy_provider = GoogleProvider(api_key="AIzaSy_dummy_test_key_for_offline_testing")
+        # Reverse geocode fallback
+        res = dummy_provider.reverse_geocode(26.1445, 91.7362)
+        self.assertIn("name", res)
+        self.assertIn("lat", res)
+        self.assertIn("lon", res)
+
 
 
 if __name__ == "__main__":

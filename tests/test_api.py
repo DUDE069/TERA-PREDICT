@@ -138,6 +138,69 @@ class TestFlaskAPI(unittest.TestCase):
         self.assertIn("500m", ast_data["windows"])
         self.assertIn("1km", ast_data["windows"])
 
+    def test_config_endpoint_get_and_post(self):
+        """Verify GET and POST /api/config for runtime provider switching and Google key settings."""
+        # 1. GET config
+        resp = self.client.get("/api/config")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertIn("provider", data)
+        self.assertIn("has_google_key", data)
+
+        # 2. POST config update
+        post_resp = self.client.post("/api/config", json={
+            "provider": "free_keyless",
+            "google_api_key": "test_google_key_sample",
+        })
+        self.assertEqual(post_resp.status_code, 200)
+        post_data = post_resp.get_json()
+        self.assertEqual(post_data["status"], "success")
+        self.assertIn("provider", post_data)
+
+    def test_reverse_geocode_endpoint(self):
+        """Verify GET /api/reverse-geocode returns coordinate information for GPS quick-fill."""
+        resp = self.client.get("/api/reverse-geocode?lat=26.1445&lon=91.7362")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertIn("name", data)
+        self.assertIn("lat", data)
+        self.assertIn("lon", data)
+
+        # Missing params error
+        bad_resp = self.client.get("/api/reverse-geocode")
+        self.assertEqual(bad_resp.status_code, 200)  # Default fallback coordinates handle gracefully
+
+    def test_predict_custom_battery_and_regen_physics(self):
+        """Verify POST /api/predict accepts custom battery capacity and regen efficiency."""
+        payload = {
+            "is_demo": True,
+            "demo_type": "hilly",
+            "preset_id": "midsize_suv",
+            "custom_battery_capacity_kwh": 65.0,
+            "custom_regen_efficiency": 70.0,
+            "custom_mass_kg": 1600.0,
+        }
+        resp = self.client.post("/api/predict", json=payload)
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+
+        v = data["physics"]["summary"]["vehicle"]
+        self.assertEqual(v["battery_capacity_kwh"], 65.0)
+        self.assertEqual(v["regen_efficiency"], 0.70)
+        self.assertEqual(v["mass_kg"], 1600.0)
+
+        # Verify dynamic segment fields
+        segments = data["physics"]["segment_details"]
+        self.assertGreater(len(segments), 0)
+        first_seg = segments[0]
+        self.assertIn("terrain_classification", first_seg)
+        self.assertIn("inverter_status", first_seg)
+        self.assertIn("energy_wh", first_seg)
+        self.assertIn("regen_wh", first_seg)
+        self.assertIn("cumulative_energy_kwh", first_seg)
+        self.assertIn(first_seg["inverter_status"], ["CHARGING / REGENERATING", "CONSUMING / DISCHARGING"])
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -135,7 +135,7 @@ class RouteAheadAssistant:
         regen_wh = peak_regen * 0.7 * window_duration_h * 1000.0
 
         # Classify terrain and synthesize driver recommendations
-        if peak_grad >= 6.0 or avg_gradient >= 4.5:
+        if peak_grad > 5.0 or avg_gradient > 4.5:
             terrain_type = "steep_climb"
             title = f"Steep Climb Ahead (+{gain_m:.0f}m)"
             text = (
@@ -143,24 +143,24 @@ class RouteAheadAssistant:
                 f"(~{peak_power:.1f} kW, {motor_load:.0f}% capacity). Maintain smooth throttle to optimize efficiency."
             )
             severity = "warning"
-        elif peak_grad >= 3.0 or avg_gradient >= 2.0:
-            terrain_type = "moderate_climb"
-            title = f"Moderate Climb Ahead (+{gain_m:.0f}m)"
+        elif peak_grad >= 1.5 or avg_gradient >= 1.5:
+            terrain_type = "climb"
+            title = f"Climb Ahead (+{gain_m:.0f}m)"
             text = (
                 f"Ascending {avg_gradient:.1f}% average grade. Motor demand ~{peak_power:.1f} kW "
                 f"({motor_load:.0f}% capacity)."
             )
             severity = "caution"
-        elif min_grad <= -5.0 or avg_gradient <= -4.0:
-            terrain_type = "steep_descent"
-            title = f"Steep Descent Ahead ({window_name})"
+        elif min_grad < -5.0 or avg_gradient < -5.0:
+            terrain_type = "steep_downhill"
+            title = f"Steep Downhill Ahead ({window_name})"
             text = (
                 f"Steep {abs(min_grad):.1f}% downhill slope. Strong regenerative braking available "
                 f"(~{peak_regen:.1f} kW recovery, ~{regen_wh:.0f} Wh). Ease off throttle to recharge."
             )
             severity = "positive"
-        elif min_grad <= -2.0 or avg_gradient <= -1.5:
-            terrain_type = "descent"
+        elif min_grad <= -1.5 or avg_gradient <= -1.5:
+            terrain_type = "downhill"
             title = f"Downhill Ahead ({window_name})"
             text = (
                 f"Gentle descent ({avg_gradient:.1f}%). Moderate regenerative braking available "

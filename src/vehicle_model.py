@@ -20,6 +20,7 @@ import numpy as np
 
 import config
 from config import EVPreset, EV_PRESETS, DEFAULT_PRESET_ID, GRAVITY_M_S2, AIR_DENSITY_KG_M3
+from src.terrain import classify_terrain, get_terrain_color
 
 
 @dataclass
@@ -47,20 +48,33 @@ class VehicleParams:
         custom_mass_kg: float | None = None,
         custom_speed_kmh: float | None = None,
         custom_aux_kw: float | None = None,
+        custom_battery_capacity_kwh: float | None = None,
+        custom_regen_efficiency: float | None = None,
     ) -> VehicleParams:
         """Create parameters from a known preset with optional custom overrides."""
         preset = EV_PRESETS.get(preset_id, EV_PRESETS[DEFAULT_PRESET_ID])
+
+        battery_cap = float(custom_battery_capacity_kwh) if custom_battery_capacity_kwh is not None else preset.battery_capacity_kwh
+        # Scale usable battery pack proportionately (e.g. 94% usable ratio)
+        ratio_usable = preset.usable_battery_kwh / preset.battery_capacity_kwh if preset.battery_capacity_kwh > 0 else 0.94
+        usable_cap = battery_cap * ratio_usable
+
+        regen_eff = float(custom_regen_efficiency) if custom_regen_efficiency is not None else preset.regen_efficiency
+        if regen_eff > 1.0:
+            regen_eff = regen_eff / 100.0  # normalize from percentage (e.g. 65% -> 0.65)
+        regen_eff = max(0.05, min(0.95, regen_eff))
+
         return cls(
             preset_id=preset.id,
             name=preset.name,
             mass_kg=float(custom_mass_kg) if custom_mass_kg is not None else preset.mass_kg,
-            battery_capacity_kwh=preset.battery_capacity_kwh,
-            usable_battery_kwh=preset.usable_battery_kwh,
+            battery_capacity_kwh=battery_cap,
+            usable_battery_kwh=usable_cap,
             cd=preset.cd,
             frontal_area_m2=preset.frontal_area_m2,
             cr=preset.cr,
             drivetrain_efficiency=preset.drivetrain_efficiency,
-            regen_efficiency=preset.regen_efficiency,
+            regen_efficiency=regen_eff,
             max_motor_power_kw=preset.max_motor_power_kw,
             max_regen_power_kw=preset.max_regen_power_kw,
             aux_power_kw=float(custom_aux_kw) if custom_aux_kw is not None else preset.aux_power_kw,
@@ -366,6 +380,12 @@ class EVPhysicsEngine:
             regen_point.append(round(p_regen_kw, 2))
 
             # Store segment record (N - 1)
+            t_class = classify_terrain(grad_pct)
+            t_color = get_terrain_color(t_class)
+            inv_status = "CHARGING / REGENERATING" if is_regen else "CONSUMING / DISCHARGING"
+            seg_wh = round(seg_energy_kwh * 1000.0, 2)
+            seg_r_wh = round(seg_regen_kwh * 1000.0, 2)
+
             segment_details.append({
                 "segment_index": i,
                 "start_distance_m": round(float(dist_arr[i]), 1),
@@ -374,6 +394,9 @@ class EVPhysicsEngine:
                 "elevation_change_m": round(delta_h, 2),
                 "gradient_pct": round(grad_pct, 2),
                 "slope_angle_deg": round(math.degrees(slope_rad), 2),
+                "terrain_classification": t_class,
+                "terrain_color": t_color,
+                "inverter_status": inv_status,
                 "speed_kmh": round(v_kmh, 1),
                 "duration_s": round(duration_s, 1),
                 "force_roll_n": round(f_roll, 1),
@@ -382,9 +405,17 @@ class EVPhysicsEngine:
                 "force_total_n": round(f_total, 1),
                 "wheel_power_kw": round(p_wheel_kw, 2),
                 "battery_power_kw": round(p_batt_kw, 2),
+                "battery_power_w": round(p_batt_kw * 1000.0, 1),
                 "regen_power_kw": round(p_regen_kw, 2),
                 "energy_kwh": round(seg_energy_kwh, 4),
+                "energy_wh": seg_wh,
                 "regen_kwh": round(seg_regen_kwh, 4),
+                "regen_wh": seg_r_wh,
+                "net_energy_wh": seg_wh,
+                "cumulative_energy_kwh": round(total_energy_kwh, 4),
+                "cumulative_energy_wh": round(total_energy_kwh * 1000.0, 1),
+                "cumulative_regen_kwh": round(total_regen_kwh, 4),
+                "cumulative_regen_wh": round(total_regen_kwh * 1000.0, 1),
                 "is_regenerating": is_regen,
                 "end_soc_pct": round(current_soc, 2),
             })
@@ -416,6 +447,23 @@ class EVPhysicsEngine:
             else 0.0
         )
 
+        # Terrain zone breakdown
+        zones_summary = {
+            "Steep Climb": {"count": 0, "distance_m": 0.0},
+            "Climb": {"count": 0, "distance_m": 0.0},
+            "Flat": {"count": 0, "distance_m": 0.0},
+            "Downhill": {"count": 0, "distance_m": 0.0},
+            "Steep Downhill": {"count": 0, "distance_m": 0.0},
+        }
+        total_motoring_kwh = 0.0
+        for seg in segment_details:
+            t_name = seg.get("terrain_classification", "Flat")
+            if t_name in zones_summary:
+                zones_summary[t_name]["count"] += 1
+                zones_summary[t_name]["distance_m"] += seg.get("distance_m", 0.0)
+            if seg.get("energy_kwh", 0.0) > 0:
+                total_motoring_kwh += seg.get("energy_kwh", 0.0)
+
         summary = {
             "vehicle": self.vehicle.to_dict(),
             "total_distance_km": round(total_dist_km, 2),
@@ -426,10 +474,18 @@ class EVPhysicsEngine:
             "min_gradient_pct": round(min_grade, 2),
             "avg_gradient_pct": round(avg_grade, 2),
             "terrain_energy_kwh": round(total_energy_kwh, 3),
+            "terrain_energy_wh": round(total_energy_kwh * 1000.0, 1),
             "flat_energy_kwh": round(total_flat_energy_kwh, 3),
+            "flat_energy_wh": round(total_flat_energy_kwh * 1000.0, 1),
             "terrain_delta_kwh": round(terrain_delta_kwh, 3),
+            "terrain_delta_wh": round(terrain_delta_kwh * 1000.0, 1),
             "terrain_delta_pct": round(terrain_delta_pct, 1),
             "total_regen_kwh": round(total_regen_kwh, 3),
+            "total_regen_wh": round(total_regen_kwh * 1000.0, 1),
+            "total_consumed_kwh": round(total_motoring_kwh, 3),
+            "total_consumed_wh": round(total_motoring_kwh * 1000.0, 1),
+            "net_energy_kwh": round(total_energy_kwh, 3),
+            "net_energy_wh": round(total_energy_kwh * 1000.0, 1),
             "start_soc_pct": round(initial_soc, 1),
             "arrival_soc_pct": round(current_soc, 1),
             "flat_arrival_soc_pct": round(current_flat_soc, 1),
@@ -438,6 +494,7 @@ class EVPhysicsEngine:
             "peak_power_kw": round(peak_power, 2),
             "avg_power_kw": round(avg_power, 2),
             "peak_regen_kw": round(peak_regen, 2),
+            "zones_summary": zones_summary,
         }
 
         # Convert distances to km (length N)
@@ -466,6 +523,8 @@ def run_physics_prediction(
     custom_mass_kg: float | None = None,
     custom_speed_kmh: float | None = None,
     custom_aux_kw: float | None = None,
+    custom_battery_capacity_kwh: float | None = None,
+    custom_regen_efficiency: float | None = None,
     initial_soc_pct: float = 90.0,
 ) -> dict[str, Any]:
     """Convenience helper to run a complete prediction from parameters and arrays.
@@ -478,6 +537,8 @@ def run_physics_prediction(
         custom_mass_kg=custom_mass_kg,
         custom_speed_kmh=custom_speed_kmh,
         custom_aux_kw=custom_aux_kw,
+        custom_battery_capacity_kwh=custom_battery_capacity_kwh,
+        custom_regen_efficiency=custom_regen_efficiency,
     )
     engine = EVPhysicsEngine(params)
     result = engine.simulate(

@@ -115,8 +115,15 @@ GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
 # API Endpoints for keyless mode
 PHOTON_GEOCODE_URL = "https://photon.komoot.io/api"
 NOMINATIM_GEOCODE_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving"
 OPEN_METEO_ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
+
+# API Endpoints for Google Maps Platform (Modern Routes API v2, Places API New, Elevation API)
+GOOGLE_ROUTES_API_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
+GOOGLE_PLACES_AUTOCOMPLETE_URL = "https://places.googleapis.com/v1/places:autocomplete"
+GOOGLE_ELEVATION_API_URL = "https://maps.googleapis.com/maps/api/elevation/json"
+GOOGLE_GEOCODING_API_URL = "https://maps.googleapis.com/maps/api/geocode/json"
 
 # Terrain & Resampling Parameters
 ELEVATION_BATCH_SIZE = 90           # Open-Meteo allows max 100 coordinates; 90 gives safe buffer

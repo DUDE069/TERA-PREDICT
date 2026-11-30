@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TERA-PREDICT — Terrain-Aware EV Energy Prediction & Route Ahead Assistant</title>
+  <title>TERA-PREDICT — Dynamic Route Energy, Terrain Analysis & Inverter Telemetry</title>
   
-  <!-- Leaflet.js (Map) -->
+  <!-- Leaflet.js (Always ready for zero-key open-source fallback) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   
-  <!-- Chart.js (Elevation & Power Telemetry) -->
+  <!-- Chart.js (Elevation, SoC & Energy Telemetry) -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 
   <!-- Google Fonts: Space Grotesk & JetBrains Mono -->
@@ -19,7 +19,7 @@
 
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
-<body class="telemetry-theme">
+<body class="telemetry-theme" data-google-key="{{ google_maps_api_key|default('') }}" data-provider="{{ provider_name|default('free_keyless') }}">
 
   <!-- Header & Top Navigation -->
   <header class="app-header">
@@ -27,14 +27,18 @@
       <div class="logo-mark">⚡</div>
       <div class="brand-text">
         <h1 class="brand-title">TERA-PREDICT</h1>
-        <span class="brand-sub">Terrain-Aware EV Energy & Route Ahead Assistant</span>
+        <span class="brand-sub">Physics-Accurate EV Energy & Terrain Telemetry Engine</span>
       </div>
     </div>
 
-    <!-- Status Badges & Hardware Indicators -->
+    <!-- Status Badges & Action Buttons -->
     <div class="header-status">
-      <span id="sourceBadge" class="badge badge-neutral">Source: Ready</span>
-      <span id="modeBadge" class="badge badge-simulated">SIMULATED VEHICLE DATA</span>
+      <span id="activeProviderBadge" class="badge badge-neutral" title="Current Routing & Elevation Engine">
+        Provider: Detecting...
+      </span>
+      <button id="openSettingsBtn" class="btn-ghost" title="Configure Google Maps API Key or Switch Providers">
+        ⚙️ Map & API Settings
+      </button>
       <button id="toggleHardwareBtn" class="btn-ghost hidden" title="Toggle Hardware Drawer (Ctrl+Shift+H)">
         🔌 Hardware Bridge
       </button>
@@ -51,84 +55,236 @@
   <!-- Main Container -->
   <main class="dashboard-container">
 
-    <!-- Control Bar (Routing & EV Parameters) -->
-    <section class="control-panel card">
-      <div class="route-inputs-row">
-        <!-- Origin Input with Autocomplete -->
-        <div class="input-group autocomplete-container">
-          <label for="originInput">Origin</label>
+    <!-- ====================================================================
+         SECTION 1: Dedicated Standalone Origin & Destination Control Box
+         ==================================================================== -->
+    <section class="dedicated-route-box card">
+      <div class="box-header-row">
+        <div class="box-title-wrap">
+          <span class="box-badge-icon">📍</span>
+          <div>
+            <h2 class="box-heading">Origin & Destination Route Control</h2>
+            <span class="box-subheading">Select locations with live 300ms debounced search or GPS. Route physics and graphs activate on confirmation.</span>
+          </div>
+        </div>
+        <div class="box-provider-tag">
+          <span id="controlBoxProviderStatus" class="provider-pill">Free Open APIs Active</span>
+        </div>
+      </div>
+
+      <!-- Origin & Destination Inputs Row -->
+      <div class="route-inputs-grid">
+        <!-- Origin Input with GPS Button & Autocomplete -->
+        <div class="input-cell autocomplete-container">
+          <div class="cell-label-row">
+            <label for="originInput">🟢 Origin Location</label>
+            <button id="useMyGpsBtn" class="btn-gps" title="Fill origin using current device GPS">
+              <span class="gps-icon">🎯</span> Use My GPS
+            </button>
+          </div>
           <div class="input-with-icon">
-            <span class="input-icon">🟢</span>
-            <input type="text" id="originInput" placeholder="Enter starting city/address..." autocomplete="off">
-            <button id="clearOriginBtn" class="clear-btn hidden">&times;</button>
+            <span class="input-icon">📍</span>
+            <input type="text" id="originInput" placeholder="Search origin city, road, or landmark..." autocomplete="off">
+            <button id="clearOriginBtn" class="clear-btn hidden" title="Clear origin">&times;</button>
           </div>
           <div id="originSuggestions" class="suggestions-dropdown hidden"></div>
         </div>
 
         <!-- Swap Button -->
-        <button id="swapBtn" class="btn-icon-swap" title="Swap Origin and Destination">⇄</button>
+        <div class="swap-cell">
+          <button id="swapBtn" class="btn-icon-swap" title="Swap Origin and Destination">⇄</button>
+        </div>
 
         <!-- Destination Input with Autocomplete -->
-        <div class="input-group autocomplete-container">
-          <label for="destInput">Destination</label>
+        <div class="input-cell autocomplete-container">
+          <div class="cell-label-row">
+            <label for="destInput">🏁 Destination Location</label>
+            <span id="destStatusNote" class="status-note">Required</span>
+          </div>
           <div class="input-with-icon">
             <span class="input-icon">🏁</span>
-            <input type="text" id="destInput" placeholder="Enter destination city/address..." autocomplete="off">
-            <button id="clearDestBtn" class="clear-btn hidden">&times;</button>
+            <input type="text" id="destInput" placeholder="Search destination city, road, or landmark..." autocomplete="off">
+            <button id="clearDestBtn" class="clear-btn hidden" title="Clear destination">&times;</button>
           </div>
           <div id="destSuggestions" class="suggestions-dropdown hidden"></div>
         </div>
+      </div>
 
-        <!-- EV Vehicle Preset Selection -->
-        <div class="input-group">
-          <label for="presetSelect">EV Model Preset</label>
-          <select id="presetSelect">
-            {% for p_id, p in presets.items() %}
-            <option value="{{ p_id }}" {% if p_id == default_preset_id %}selected{% endif %}>
-              {{ p.name }} ({{ p.battery_capacity_kwh }} kWh)
-            </option>
-            {% endfor %}
-          </select>
+      <!-- Quick Real-World Corridors (Instant Verification without Typing) -->
+      <div class="quick-corridors-bar">
+        <span class="corridors-label">Quick Real Corridors:</span>
+        <button class="btn-corridor" data-orig="Guwahati, Assam, India" data-orig-lat="26.1445" data-orig-lon="91.7362" data-dest="Shillong, Meghalaya, India" data-dest-lat="25.5788" data-dest-lon="91.8933">
+          🏔️ Mountain Corridor (Guwahati ➔ Shillong NH6, +1580m)
+        </button>
+        <button class="btn-corridor" data-orig="Dispur, Guwahati, Assam, India" data-orig-lat="26.1360" data-orig-lon="91.7915" data-dest="LGBI Airport, Borjhar, Guwahati, India" data-dest-lat="26.1061" data-dest-lon="91.5859">
+          🏙️ Valley Corridor (Dispur ➔ LGBI Airport Flat Transit)
+        </button>
+      </div>
+
+      <!-- Collapsible / Editable Vehicle Parameters & Battery Pack Row -->
+      <div class="vehicle-parameters-container">
+        <div class="params-header" id="toggleParamsBtn">
+          <span class="params-title">⚙️ Vehicle & Battery Physical Parameters <small>(Click to view/edit defaults)</small></span>
+          <span id="paramsToggleArrow" class="toggle-arrow">▾</span>
         </div>
 
-        <!-- Initial State of Charge Slider -->
-        <div class="input-group slider-group">
-          <div class="label-with-val">
-            <label for="socSlider">Start SoC</label>
-            <span id="socVal" class="val-pill">90%</span>
+        <div id="paramsDrawer" class="params-grid">
+          <!-- Preset Selector -->
+          <div class="param-item">
+            <label for="presetSelect">EV Model Preset</label>
+            <select id="presetSelect">
+              {% for p_id, p in presets.items() %}
+              <option value="{{ p_id }}" {% if p_id == default_preset_id %}selected{% endif %}>
+                {{ p.name }} ({{ p.battery_capacity_kwh }} kWh)
+              </option>
+              {% endfor %}
+            </select>
           </div>
-          <input type="range" id="socSlider" min="10" max="100" value="90" step="1">
-        </div>
 
-        <!-- Cruise Speed -->
-        <div class="input-group num-group">
-          <label for="speedInput">Cruise Speed</label>
-          <div class="input-unit">
-            <input type="number" id="speedInput" min="20" max="140" value="70">
-            <span class="unit">km/h</span>
-          </div>
-        </div>
-
-        <!-- Action Buttons -->
-        <div class="actions-group">
-          <button id="predictBtn" class="btn btn-primary">
-            <span class="btn-icon">⚡</span> Predict Energy
-          </button>
-          
-          <div class="dropdown-container">
-            <button id="demoMenuBtn" class="btn btn-secondary">
-              ⛰️ Load Demo Route ▾
-            </button>
-            <div id="demoMenu" class="dropdown-menu hidden">
-              <button class="dropdown-item" data-demo="hilly">
-                <strong>Guwahati to Shillong (NH6)</strong>
-                <small>Steep Mountain Climb (+1580m, 95 km)</small>
-              </button>
-              <button class="dropdown-item" data-demo="flat">
-                <strong>Guwahati Urban Corridor</strong>
-                <small>Flat River Valley Transit (28 km)</small>
-              </button>
+          <!-- Vehicle Mass (kg) -->
+          <div class="param-item">
+            <label for="paramMass">Vehicle Mass</label>
+            <div class="unit-input">
+              <input type="number" id="paramMass" min="500" max="4500" step="25" value="1475">
+              <span class="unit">kg</span>
             </div>
+          </div>
+
+          <!-- Battery Capacity (kWh) -->
+          <div class="param-item">
+            <label for="paramCapacity">Battery Capacity</label>
+            <div class="unit-input">
+              <input type="number" id="paramCapacity" min="10" max="200" step="0.5" value="40.5">
+              <span class="unit">kWh</span>
+            </div>
+          </div>
+
+          <!-- Initial SoC (%) -->
+          <div class="param-item">
+            <div class="label-with-pill">
+              <label for="socSlider">Start SoC</label>
+              <span id="socVal" class="val-pill">90%</span>
+            </div>
+            <input type="range" id="socSlider" min="10" max="100" value="90" step="1">
+          </div>
+
+          <!-- Regen Efficiency (%) -->
+          <div class="param-item">
+            <div class="label-with-pill">
+              <label for="paramRegenEff">Regen Efficiency</label>
+              <span id="regenEffVal" class="val-pill">65%</span>
+            </div>
+            <input type="range" id="paramRegenEff" min="20" max="95" value="65" step="1">
+          </div>
+
+          <!-- Cruise Speed (km/h) -->
+          <div class="param-item">
+            <label for="speedInput">Cruise Speed</label>
+            <div class="unit-input">
+              <input type="number" id="speedInput" min="20" max="140" value="70">
+              <span class="unit">km/h</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Confirmation Bar -->
+      <div class="box-action-row">
+        <div class="selection-status-indicator">
+          <span id="selectionStatusDot" class="status-dot-pending"></span>
+          <span id="selectionStatusText">Select both Origin and Destination to unlock analysis.</span>
+        </div>
+
+        <button id="predictBtn" class="btn btn-confirm" disabled>
+          <span class="btn-icon">⚡</span> Confirm & Analyze Route
+        </button>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         SECTION 2: Live Driver & Inverter Status Telemetry HUD
+         ==================================================================== -->
+    <section id="telemetryHud" class="telemetry-hud card">
+      <div class="hud-top-bar">
+        <div class="hud-title-wrap">
+          <span class="hud-live-dot"></span>
+          <span class="hud-title">LIVE DRIVER & INVERTER TELEMETRY HUD</span>
+          <span id="hudTrackingMode" class="badge badge-simulated">SIMULATOR READY</span>
+        </div>
+        <div class="hud-gps-toggle-wrap">
+          <button id="trackGpsBtn" class="btn btn-gps-toggle" title="Sync vehicle position with live device GPS">
+            <span class="gps-pulse"></span> 📍 Track My Live GPS
+          </button>
+        </div>
+      </div>
+
+      <div class="hud-metrics-grid">
+        <!-- 1. Road Position & Coordinates -->
+        <div class="hud-block position-block">
+          <span class="hud-label">Road Milestone Position</span>
+          <div class="hud-main-val">
+            <span id="hudPositionDist">0.00</span> <span class="hud-unit">km</span>
+            <small id="hudTotalDist">/ -- km</small>
+          </div>
+          <div class="hud-sub-specs">
+            <span>Progress: <strong id="hudProgressPct">0.0%</strong></span>
+            <span>Coords: <strong id="hudCoords">--</strong></span>
+          </div>
+        </div>
+
+        <!-- 2. Dynamic Terrain Classification -->
+        <div class="hud-block terrain-block">
+          <span class="hud-label">Terrain Classification</span>
+          <div class="hud-badge-container">
+            <span id="hudTerrainBadge" class="terrain-pill terrain-flat">Flat</span>
+          </div>
+          <div class="hud-sub-specs">
+            <span>Grade: <strong id="hudRoadGrade">0.0%</strong></span>
+            <span>Altitude: <strong id="hudAltitude">-- m</strong></span>
+          </div>
+        </div>
+
+        <!-- 3. Live Inverter & Battery State -->
+        <div class="hud-block inverter-block">
+          <span class="hud-label">Battery & Inverter State</span>
+          <div id="hudInverterStatus" class="inverter-pill inverter-consuming">
+            <span class="inverter-icon">⚡</span>
+            <span id="hudInverterText">CONSUMING / DISCHARGING</span>
+          </div>
+          <div class="hud-sub-specs">
+            <span>Rate: <strong id="hudPowerKw">0.0 kW</strong> <small>(<span id="hudPowerW">0 W</span>)</small></span>
+          </div>
+        </div>
+
+        <!-- 4. Energy Consumed vs Regenerated Totals -->
+        <div class="hud-block energy-block">
+          <span class="hud-label">Energy Dynamics</span>
+          <div class="energy-dual-readout">
+            <div class="consumed-part">
+              <span class="energy-mini-label">Drain:</span>
+              <strong id="hudConsumedKwh">0.00</strong> <small>kWh</small>
+            </div>
+            <div class="regen-part">
+              <span class="energy-mini-label">Regen:</span>
+              <strong id="hudRegenKwh">0.00</strong> <small>kWh</small>
+            </div>
+          </div>
+          <div class="hud-sub-specs">
+            <span>Net Delta: <strong id="hudNetEnergyWh">0 Wh</strong></span>
+          </div>
+        </div>
+
+        <!-- 5. Running Battery State of Charge (SoC %) -->
+        <div class="hud-block soc-block">
+          <span class="hud-label">Projected Battery SoC</span>
+          <div class="soc-display">
+            <strong id="hudSocPct">90.0%</strong>
+            <div class="battery-meter-wrap">
+              <div id="hudSocBar" class="battery-meter-fill" style="width: 90%;"></div>
+            </div>
+          </div>
+          <div class="hud-sub-specs">
+            <span>Arrival Est: <strong id="hudArrivalSocEst">--%</strong></span>
           </div>
         </div>
       </div>
@@ -200,26 +356,41 @@
     <!-- Route Warnings & Critical Hotspot Alerts -->
     <div id="routeWarningsContainer" class="warnings-strip hidden"></div>
 
-    <!-- Center Workspace: Interactive Map & Route Ahead Assistant -->
+    <!-- Center Workspace: Embedded Interactive Map & Route Ahead Assistant -->
     <div class="workspace-grid">
 
-      <!-- Left Column: Interactive Map -->
+      <!-- Left Column: Embedded Interactive Road Map -->
       <div class="map-column">
         <div class="card map-card">
           <div class="card-header-bar">
-            <span class="card-heading">🗺️ Interactive Route Map</span>
+            <div class="map-header-title">
+              <span class="card-heading">🗺️ Embedded Road-Snapped Map</span>
+              <span id="mapEngineBadge" class="map-engine-pill">Engine: Leaflet (OSM/Carto)</span>
+            </div>
             <div class="map-legend">
-              <span class="legend-item"><span class="dot regen-dot"></span> Downhill/Regen</span>
-              <span class="legend-item"><span class="dot flat-dot"></span> Flat</span>
-              <span class="legend-item"><span class="dot climb-dot"></span> Climb</span>
-              <span class="legend-item"><span class="dot steep-dot"></span> Steep Climb</span>
+              <span class="legend-item"><span class="dot regen-dot"></span> Downhill / Regen (Green)</span>
+              <span class="legend-item"><span class="dot flat-dot"></span> Flat (Blue)</span>
+              <span class="legend-item"><span class="dot climb-dot"></span> Climb (Orange)</span>
+              <span class="legend-item"><span class="dot steep-dot"></span> Steep Climb (Red)</span>
             </div>
           </div>
+
+          <!-- Embedded Map Viewport (Strictly in-page, no redirects) -->
           <div id="map" class="map-viewport"></div>
+
+          <!-- Hover / Click Interactive Segment Inspector Pill -->
+          <div id="segmentInspector" class="segment-inspector hidden">
+            <span class="inspector-title">Segment Telemetry:</span>
+            <span>Dist: <strong id="inspDist">--</strong></span>
+            <span>Altitude: <strong id="inspElev">--</strong></span>
+            <span>Slope: <strong id="inspGrade">--</strong></span>
+            <span>Type: <strong id="inspType">--</strong></span>
+            <span>Energy Delta: <strong id="inspDelta">--</strong></span>
+          </div>
         </div>
       </div>
 
-      <!-- Right Column: Route Ahead Assistant -->
+      <!-- Right Column: Route Ahead Assistant & Simulation Controls -->
       <div class="assistant-column">
         <div class="card assistant-card">
           <div class="card-header-bar">
@@ -235,7 +406,7 @@
               <div class="speed-toggle">
                 <button class="btn-speed active" data-speed="1">1x</button>
                 <button class="btn-speed" data-speed="5">5x</button>
-                <button class="btn-speed" data-speed="10">10x</button>
+                <button class="btn-speed" data-speed="20">20x</button>
               </div>
             </div>
 
@@ -256,7 +427,7 @@
               <h3 id="adviceTitle" class="advice-title">Route Ready</h3>
             </div>
             <p id="adviceText" class="advice-text">
-              Enter origin and destination or load a demo route to begin real-time terrain-aware predictive energy analysis.
+              Select origin and destination in the control box above and click "Confirm & Analyze Route" to compute high-precision dynamic physics and live inverter status.
             </p>
           </div>
 
@@ -308,27 +479,37 @@
       </div>
     </div>
 
-    <!-- Synchronized Interactive Charts -->
+    <!-- ====================================================================
+         SECTION 3: Real-Time Synchronized Analytical Graphs
+         ==================================================================== -->
     <section class="charts-section card">
       <div class="card-header-bar">
-        <span class="card-heading">📊 Synchronized Route Profiles & Telemetry</span>
-        <span class="chart-subtitle">Move the scrubber or drag across charts to analyze instantaneous segment power and slope</span>
+        <div>
+          <span class="card-heading">📊 Synchronized Energy & Terrain Profiles</span>
+          <span class="chart-subtitle">Move the scrubber, click charts, or enable GPS to track synchronized cursors across map & HUD</span>
+        </div>
+        <div class="chart-legend-pills">
+          <span class="pill-chart-legend pill-green">🟢 Regen Charging (Wh)</span>
+          <span class="pill-chart-legend pill-orange">🟠 Power Consumption (Wh)</span>
+          <span class="pill-chart-legend pill-cyan">🔵 Elevation Profile (m)</span>
+          <span class="pill-chart-legend pill-emerald">🟩 Battery SoC (%)</span>
+        </div>
       </div>
 
       <div class="charts-container">
-        <!-- Chart 1: Elevation Profile vs Distance -->
+        <!-- Chart 1: Energy Consumption vs. Energy Regeneration / Gain -->
         <div class="chart-box">
-          <h4 class="chart-title">Elevation Profile (m) vs. Distance (km)</h4>
+          <h4 class="chart-title">Segment Energy Consumption vs. Regenerative Gain (Wh) vs. Distance (km)</h4>
           <div class="canvas-wrapper">
-            <canvas id="elevationChart"></canvas>
+            <canvas id="energyRegenChart"></canvas>
           </div>
         </div>
 
-        <!-- Chart 2: Motor Power (kW) & Battery SoC (%) vs Distance -->
+        <!-- Chart 2: Elevation Profile & Battery SoC -->
         <div class="chart-box">
-          <h4 class="chart-title">Battery Power Demand (kW) & State of Charge (%)</h4>
+          <h4 class="chart-title">Elevation Profile (m) & Projected Battery State of Charge (%) vs. Distance (km)</h4>
           <div class="canvas-wrapper">
-            <canvas id="powerSocChart"></canvas>
+            <canvas id="elevationChart"></canvas>
           </div>
         </div>
       </div>
@@ -395,14 +576,69 @@
 
   </main>
 
+  <!-- ====================================================================
+       Google Maps Platform & API Key Settings Modal
+       ==================================================================== -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="modal-icon">⚙️</span>
+          <h3>Data Provider & Google Maps API Key Settings</h3>
+        </div>
+        <button id="closeSettingsBtn" class="btn-icon">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <p class="modal-desc">
+          TERA-PREDICT features a clean dual-mode architecture. You can use the free zero-key open APIs immediately (Leaflet, Photon, OSRM, Open-Meteo) or configure a Google Maps API Key to switch to Google Maps JavaScript API, Places API (New), Routes API, and Elevation API.
+        </p>
+
+        <div class="provider-radio-group">
+          <label class="radio-label">
+            <input type="radio" name="providerOption" value="free_keyless" checked>
+            <div>
+              <strong>Mode 2: Zero-Key Open APIs (Default)</strong>
+              <small>Leaflet.js + Photon + OSRM + Open-Meteo DEM. 100% keyless, free, CORS-enabled.</small>
+            </div>
+          </label>
+
+          <label class="radio-label">
+            <input type="radio" name="providerOption" value="google">
+            <div>
+              <strong>Mode 1: Google Maps Platform Integration</strong>
+              <small>Maps JS API + Places API (New) + Routes API v2 + Elevation API.</small>
+            </div>
+          </label>
+        </div>
+
+        <div id="googleKeyInputGroup" class="google-key-group">
+          <label for="googleMapsApiKeyInput">Google Maps API Key (Browser & Server)</label>
+          <div class="key-input-row">
+            <input type="password" id="googleMapsApiKeyInput" placeholder="AIzaSy..." autocomplete="off">
+            <button id="toggleKeyVisibility" class="btn btn-secondary btn-sm" type="button">👁️</button>
+          </div>
+          <small class="key-hint">Must have Maps JavaScript API, Routes API, Places API (New), and Elevation API enabled.</small>
+        </div>
+
+        <div id="modalStatusMsg" class="modal-status hidden"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button id="testAndSaveSettingsBtn" class="btn btn-primary">Save & Apply Provider</button>
+        <button id="cancelSettingsBtn" class="btn btn-secondary">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Footer with Citations & Attributions -->
   <footer class="app-footer">
     <div class="footer-content">
-      <span>TERA-PREDICT &copy; 2026 — Keyless Real-World EV Energy Prediction Engine</span>
+      <span>TERA-PREDICT &copy; 2026 — Dynamic Real-Time EV Energy & Terrain Telemetry Engine</span>
       <div class="attributions">
-        <span>Map Data: &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</span>
-        <span>Elevation Data: &copy; <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> & Copernicus</span>
-        <span>Geocoding: &copy; <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon (Komoot)</a></span>
+        <span>Map Data: &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> | <a href="https://cloud.google.com/maps-platform" target="_blank" rel="noopener">Google Maps</a></span>
+        <span>Elevation Data: &copy; <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> & Copernicus DEM</span>
+        <span>Routing: &copy; <a href="https://project-osrm.org/" target="_blank" rel="noopener">OSRM</a> & Google Routes API</span>
       </div>
     </div>
   </footer>

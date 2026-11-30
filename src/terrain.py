@@ -217,3 +217,44 @@ def compute_gradients(distances_m: list[float], elevations_m: list[float]) -> li
         gradients.append(round(grad, 2))
 
     return gradients
+
+
+def classify_terrain(grade_pct: float) -> str:
+    """Classify road segment terrain dynamically based on road grade percentage:
+
+    - Steep Climb: grade > +5.0%
+    - Climb: +1.5% to +5.0%
+    - Flat: -1.5% to +1.5%
+    - Downhill: -5.0% to -1.5%
+    - Steep Downhill: grade < -5.0%
+    """
+    if grade_pct > 5.0:
+        return "Steep Climb"
+    elif grade_pct >= 1.5:
+        return "Climb"
+    elif grade_pct >= -1.5:
+        return "Flat"
+    elif grade_pct >= -5.0:
+        return "Downhill"
+    else:
+        return "Steep Downhill"
+
+
+def get_terrain_color(terrain_class: str) -> str:
+    """Return standard hex color code for terrain classification:
+
+    - Green: Downhill / Regenerative Charging
+    - Blue/Slate: Flat / Cruising
+    - Orange: Moderate Climb / High Consumption
+    - Red: Steep Climb / Peak Consumption
+    """
+    if terrain_class in ("Downhill", "Steep Downhill"):
+        return "#00e676"  # Green
+    elif terrain_class == "Flat":
+        return "#38bdf8"  # Slate / Cyan / Blue
+    elif terrain_class == "Climb":
+        return "#f59e0b"  # Orange / Amber
+    elif terrain_class == "Steep Climb":
+        return "#ef4444"  # Red
+    return "#38bdf8"
+

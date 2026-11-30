@@ -263,6 +263,49 @@ class TestEVPhysicsEngine(unittest.TestCase):
         self.assertLess(summary["arrival_soc_pct"], summary["flat_arrival_soc_pct"])
         self.assertGreater(summary["arrival_soc_pct"], 0.0)
 
+    def test_dynamic_terrain_classification_and_inverter_status(self):
+        """Verify dynamic classification (Steep Climb, Climb, Flat, Downhill, Steep Downhill) and inverter status."""
+        # 6 coordinates -> 5 segments of 1000m each
+        distances = [0.0, 1000.0, 2000.0, 3000.0, 4000.0, 5000.0]
+        # Seg 0: +70m (+7.0% grade) -> Steep Climb
+        # Seg 1: +30m (+3.0% grade) -> Climb
+        # Seg 2: 0m (0.0% grade) -> Flat
+        # Seg 3: -30m (-3.0% grade) -> Downhill
+        # Seg 4: -80m (-8.0% grade) -> Steep Downhill
+        elevations = [100.0, 170.0, 200.0, 200.0, 170.0, 90.0]
+
+        result = self.engine.simulate(distances, elevations, initial_soc_pct=90.0)
+        segs = result.segment_details
+
+        self.assertEqual(len(segs), 5)
+
+        # Seg 0: Steep Climb
+        self.assertEqual(segs[0]["terrain_classification"], "Steep Climb")
+        self.assertEqual(segs[0]["inverter_status"], "CONSUMING / DISCHARGING")
+        self.assertGreater(segs[0]["energy_wh"], 0.0)
+        self.assertEqual(segs[0]["regen_wh"], 0.0)
+
+        # Seg 1: Climb
+        self.assertEqual(segs[1]["terrain_classification"], "Climb")
+        self.assertEqual(segs[1]["inverter_status"], "CONSUMING / DISCHARGING")
+
+        # Seg 2: Flat
+        self.assertEqual(segs[2]["terrain_classification"], "Flat")
+        self.assertEqual(segs[2]["inverter_status"], "CONSUMING / DISCHARGING")
+
+        # Seg 3: Downhill
+        self.assertEqual(segs[3]["terrain_classification"], "Downhill")
+        self.assertEqual(segs[3]["inverter_status"], "CHARGING / REGENERATING")
+        self.assertGreater(segs[3]["regen_wh"], 0.0)
+
+        # Seg 4: Steep Downhill
+        self.assertEqual(segs[4]["terrain_classification"], "Steep Downhill")
+        self.assertEqual(segs[4]["inverter_status"], "CHARGING / REGENERATING")
+        self.assertGreater(segs[4]["regen_wh"], segs[3]["regen_wh"])
+        # Cumulative regen should increase
+        self.assertGreater(segs[4]["cumulative_regen_kwh"], segs[3]["cumulative_regen_kwh"])
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
